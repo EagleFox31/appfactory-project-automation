@@ -71,3 +71,28 @@ test('onboarding explains the trust boundary and retroactive migration', () => {
   assert.match(guide, /Remove `PROJECT_TOKEN` from Project workflows/i);
   assert.match(guide, /non-owner contributor\/bot handling explicitly unsupported/i);
 });
+
+// Promotion must preserve backward compatibility and expose the runner selector.
+const runnerAwareRef = '0a855b140187fbfa1e22e5beb8f9b088e8bf413d';
+const brokerConfig = JSON.parse(fs.readFileSync(new URL('broker/wrangler.jsonc', root), 'utf8'));
+const runnerAwareIdentity = 'EagleFox31/appfactory-project-automation/.github/workflows/reusable-project-automation.yml@' + runnerAwareRef;
+const callerPaths = ['.github/workflows/project-automation.yml', 'examples/project-automation.yml', 'examples/project-automation-github-app-user.yml', 'examples/project-broker-validation.yml'];
+test('runner-aware consumer promotion is allowlisted without retiring legacy callers', () => {
+  const refs = brokerConfig.vars.ALLOWED_JOB_WORKFLOW_REFS.split(',');
+  assert.ok(refs.includes(runnerAwareIdentity));
+  assert.ok(refs.includes(runnerAwareIdentity.replace(runnerAwareRef, '14d51168311c25f41d89df370c5e2ad2d5f42e83')));
+});
+for (const path of callerPaths) {
+  test(path + ' pins the runner-aware runtime and propagates the runner selector', () => {
+    const caller = fs.readFileSync(new URL(path, root), 'utf8');
+    assert.ok(caller.includes(runnerAwareIdentity));
+    assert.ok(caller.includes('appfactory_ref: ' + runnerAwareRef));
+    assert.ok(caller.includes("runs_on: ${{ vars.PROJECT_RUNS_ON || '\"ubuntu-latest\"' }}"));
+    assert.doesNotMatch(caller, /project_token:|contents: write/);
+  });
+}
+test('all reusable Project automation jobs resolve the configurable runner', () => {
+  const runners = reusable.match(/^    runs-on:.*$/gm) || [];
+  assert.equal(runners.length, 5);
+  for (const runner of runners) assert.equal(runner.trim(), 'runs-on: ${{ fromJSON(inputs.runs_on) }}');
+});

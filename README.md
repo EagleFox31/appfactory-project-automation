@@ -176,12 +176,13 @@ jobs:
       issues: read
       pull-requests: read
       id-token: write
-    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-project-automation.yml@14d51168311c25f41d89df370c5e2ad2d5f42e83
+    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-project-automation.yml@0a855b140187fbfa1e22e5beb8f9b088e8bf413d
     with:
       authentication: broker-user
       broker_url: https://appfactory-project-token-broker.lawrynnjennifer.workers.dev/v1/github/user-token
       broker_audience: appfactory-project-automation
-      appfactory_ref: 14d51168311c25f41d89df370c5e2ad2d5f42e83
+      appfactory_ref: 0a855b140187fbfa1e22e5beb8f9b088e8bf413d
+      runs_on: ${{ vars.PROJECT_RUNS_ON || '"ubuntu-latest"' }}
       config_path: .github/project-config.json
       issue_number: ${{ inputs.issue_number }}
 ```
@@ -192,7 +193,7 @@ Consumers whose organization cannot run GitHub-hosted runners (billing or policy
 
 For the hosted AppFactory broker, the Project owner authorizes the OAuth App once at `https://appfactory-project-token-broker.lawrynnjennifer.workers.dev/authorize`. This authorization is account-level and can be reused by compatible public repositories owned by the same account; **do not create a `PROJECT_TOKEN` secret in each repository**.
 
-The production broker now pins the promoted immutable Project runtime `14d51168311c25f41d89df370c5e2ad2d5f42e83`. The hosted broker accepts that reviewed workflow identity directly; consumers should use `broker-user` and the same immutable runtime for the reusable workflow and Action checkout.
+The production broker allowlists the runner-aware immutable Project runtime `0a855b140187fbfa1e22e5beb8f9b088e8bf413d`. Earlier allowlisted runtimes remain accepted for existing consumers. The broker accepts this workflow identity; consumers should use `broker-user` and the same immutable runtime for the reusable workflow and Action checkout.
 
 If you explicitly need the old PAT path, use [`examples/project-automation-pat.yml`](examples/project-automation-pat.yml).
 
