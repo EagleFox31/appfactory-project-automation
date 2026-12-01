@@ -5,8 +5,8 @@ provider. The original GitHub App account-Projects permission assumption was
 incorrect. The hosted broker runs with `GITHUB_AUTH_PROVIDER=oauth-app`.
 Owner-triggered production Issue events are now validated end to end without PAT
 on both AgenStart and AgenFetch: the broker job succeeded, the token/PAT job was
-skipped, and the existing Projects were reconciled in place. The production broker authorizes promoted immutable AppFactory runtime
-`14d51168311c25f41d89df370c5e2ad2d5f42e83`; consumers use the canonical
+skipped, and the existing Projects were reconciled in place. The production broker also authorizes runner-aware immutable AppFactory runtime
+`0a855b140187fbfa1e22e5beb8f9b088e8bf413d`; consumers use the canonical
 `broker-user` authentication name. Private Trigenys repository access is also
 validated end to end through the same broker after explicit organization OAuth approval. Contributor and bot delegation remains a
 separate validation boundary. See the [provider assessment](project-oauth-app-feasibility.md)
@@ -96,3 +96,7 @@ Official references:
 - [Authenticating with a GitHub App on behalf of a user](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user)
 - [Refreshing user access tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
 - [GitHub Actions OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect)
+
+## Runner-aware consumer promotion (2026-12-01)
+
+The immutable runtime `0a855b140187fbfa1e22e5beb8f9b088e8bf413d` supports the `runs_on` JSON selector on every job and is present in both the versioned broker allowlist and the deployed Worker settings (read-only check, 2026-12-01). Older identities remain accepted. Consumer examples pin the same SHA for the called workflow and runtime checkout, and use `vars.PROJECT_RUNS_ON` with the existing hosted fallback. Choose only a trusted runner for these privileged jobs; never use a shared untrusted runner for fork code. Private-repo consent and actual runner capacity still need validation. Do not equate an allowlist match with a successful end-to-end reconciliation. Update AppFactory blueprint pins and tests in the same promotion cycle; migrate existing consumers through reviewed, incremental changes. Never relax OIDC checks to bypass a stale reference.

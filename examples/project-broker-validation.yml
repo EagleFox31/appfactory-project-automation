@@ -15,11 +15,12 @@ jobs:
       issues: read
       pull-requests: read
       id-token: write
-    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-project-automation.yml@7ff298087308d7ddcc8e507d8eb9adb56c2e2158
+    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-project-automation.yml@0a855b140187fbfa1e22e5beb8f9b088e8bf413d
     with:
       authentication: github-app-user
       broker_url: ${{ vars.APPFACTORY_PROJECT_BROKER_URL }}
       broker_audience: appfactory-project-automation
-      appfactory_ref: 7ff298087308d7ddcc8e507d8eb9adb56c2e2158
+      appfactory_ref: 0a855b140187fbfa1e22e5beb8f9b088e8bf413d
       config_path: .github/project-config.json
       issue_number: ${{ inputs.issue_number }}
+      runs_on: ${{ vars.PROJECT_RUNS_ON || '"ubuntu-latest"' }}
