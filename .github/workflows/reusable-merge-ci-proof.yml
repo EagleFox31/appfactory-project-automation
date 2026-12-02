@@ -1,0 +1,63 @@
+name: AppFactory verified merge CI
+on:
+  workflow_call:
+    inputs:
+      appfactory_ref:
+        type: string
+        required: true
+      workflow_path:
+        description: Exact caller CI workflow path, not a display name.
+        type: string
+        required: true
+      summary_job:
+        description: Exact successful terminal check name.
+        type: string
+        required: true
+      proof_job:
+        description: Exact called proof job name in the caller's run.
+        type: string
+        default: merge-proof / proof
+      default_branch:
+        type: string
+        default: main
+    outputs:
+      reuse:
+        description: True only for a proven previously validated merge.
+        value: ${{ jobs.proof.outputs.reuse }}
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      reuse: ${{ steps.proof.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory-proof
+          persist-credentials: false
+      - name: Verify merge or record PR receipt
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_WORKFLOW_PATH: ${{ inputs.workflow_path }}
+          CI_SUMMARY_JOB: ${{ inputs.summary_job }}
+          CI_PROOF_JOB: ${{ inputs.proof_job }}
+          DEFAULT_BRANCH: ${{ inputs.default_branch }}
+        run: node .appfactory-proof/scripts/impact/verify-merge.mjs
+      - uses: actions/upload-artifact@v6
+        if: steps.proof.outputs.receipt == 'true'
+        with:
+          name: appfactory-ci-proof-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/appfactory-ci-proof.json
+          retention-days: 14
+          if-no-files-found: error
