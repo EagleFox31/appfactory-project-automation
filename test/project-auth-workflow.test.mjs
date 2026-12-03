@@ -93,6 +93,23 @@ for (const path of callerPaths) {
 }
 test('all reusable Project automation jobs resolve the configurable runner', () => {
   const runners = reusable.match(/^    runs-on:.*$/gm) || [];
-  assert.equal(runners.length, 5);
+  assert.equal(runners.length, 6);
   for (const runner of runners) assert.equal(runner.trim(), 'runs-on: ${{ fromJSON(inputs.runs_on) }}');
+});
+
+test('read-only reconciliation uses repository read permissions and skips Project jobs', () => {
+  const report = workflowJob('report');
+  const validate = workflowJob('validate');
+  assert.ok(report);
+  assert.match(report, /if: \$\{\{ inputs\.report_only \}\}/);
+  for (const permission of ['contents', 'issues', 'pull-requests']) {
+    assert.match(report, new RegExp(permission + ': read'));
+  }
+  assert.doesNotMatch(report, /id-token:|: write|project_token|PROJECT_TOKEN|broker_url/);
+  assert.match(report, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(report, /issue-reconciliation-report\.mjs/);
+  assert.match(validate, /if: \$\{\{ !inputs\.report_only \}\}/);
+  for (const job of ['bootstrap-token', 'bootstrap-github-app-user', 'sync-token', 'sync-github-app-user']) {
+    assert.match(workflowJob(job), /needs:/);
+  }
 });

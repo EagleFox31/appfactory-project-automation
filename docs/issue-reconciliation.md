@@ -7,3 +7,7 @@ The report enumerates open issues and up to 500 merged pull requests targeting t
 Reviewers must reconcile criteria against the actual implementation, CI, deployment and acceptance evidence; retain remaining work, close only completed issues through the existing GitHub issue lifecycle, and let canonical Project sync update the board. Never equate merged with validated. No auto-close or cross-repository mutation in this increment.
 
 Next increments: explicit versioned acceptance evidence, read-only scheduled audit using existing governance automation, approved apply mode with state recheck, idempotency and audit trail, then pilot and pinned consumer rollout. Do not introduce a parallel synchronization service.
+
+## Read-only pilot mode
+
+Call the existing reusable Project Automation workflow with `report_only: true` and matching immutable workflow/runtime revisions. The report uses the caller's built-in read-only GitHub token; it bypasses the Project broker, bootstrap, schema updates and item synchronization. Up to 2,000 open issues and 500 merged PRs are scanned, with explicit incomplete status. It never changes issue state or Project fields. Pilot acceptance requires a real consumer workflow run; text references remain advisory.
