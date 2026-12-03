@@ -24,7 +24,16 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     const revision=run.head_sha;
     const prs=await client.listCommitPullRequests(repository,revision);
     if(!Array.isArray(prs)||prs.length>=100)return blocked('PR_LOOKUP_INCOMPLETE');
-    const matches=prs.filter(p=>p.merge_commit_sha===revision&&p.base?.ref===branch&&p.base?.repo?.full_name===repository);
+    const exact=p=>p.merge_commit_sha===revision&&p.base?.ref===branch&&p.base?.repo?.full_name===repository;
+    let matches=prs.filter(exact);
+    // Association summaries can be incomplete immediately after a merge.
+    // Recover only via a bounded same-repository closed-PR listing; never
+    // use textual references or relax the exact merge SHA check.
+    if(matches.length===0){
+      const recent=await client.listRecentClosedPullRequests(repository,branch);
+      if(!Array.isArray(recent)||recent.length>50)return blocked('PR_LOOKUP_INCOMPLETE');
+      matches=recent.filter(exact);
+    }
     if(matches.length===0)return skipped('NO_EXACT_MERGED_PR');
     if(matches.length!==1||!id(matches[0].number))return blocked('AMBIGUOUS_MERGE');
     const pr=await client.getPullRequest(repository,matches[0].number);

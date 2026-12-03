@@ -147,6 +147,11 @@ export function createGitHubRestClient({
       return request('GET', repositoryPath(repositoryFullName) + '/commits/' + revision + '/pulls', {query:{per_page:100}});
     },
 
+    listRecentClosedPullRequests(repositoryFullName, branch) {
+      if(typeof branch!=='string'||!branch.trim())throw Error('Invalid branch.');
+      return request('GET', repositoryPath(repositoryFullName) + '/pulls', {query:{state:'closed',base:branch,sort:'updated',direction:'desc',per_page:50}});
+    },
+
     async getMergedReconciliationRecord(repositoryFullName, revision, pr) {
       if (!/^[a-f0-9]{40}$/.test(revision ?? '') || !Number.isSafeInteger(pr) || pr<1) throw Error('Invalid merge record scope.');
       try {
