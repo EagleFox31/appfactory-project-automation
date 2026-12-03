@@ -92,9 +92,17 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     const current=await client.getIssue(repository,issue.number);
     if(current?.state!=='open'||current.number!==issue.number||current.updated_at!==plan.expectedUpdatedAt||issueBodyDigest(current.body)!==plan.expectedBodySha256)return blocked('STALE_ISSUE');
     writeStarted=true;
-    await client.updateReconciledIssue(repository,issue.number,{body:plan.proposedBody,close:source.closeIssue});
+    let ambiguousResponse=false;
+    try {
+      await client.updateReconciledIssue(repository,issue.number,{body:plan.proposedBody,close:source.closeIssue});
+    } catch(error) {
+      // Transport loss or server failure may occur after the server commits.
+      // Never repeat PATCH. Explicit HTTP client/rate-limit errors stop here.
+      if(Number.isInteger(error?.status)&&error.status<500)return {decision:'write-unconfirmed',reason:'WRITE_HTTP_REJECTED'};
+      ambiguousResponse=true;
+    }
     const after=await client.getIssue(repository,issue.number);
-    if(after?.number!==issue.number||issueBodyDigest(after.body)!==plan.proposedBodySha256||after.state!==(source.closeIssue?'closed':'open'))return {decision:'write-unconfirmed',reason:'READBACK_FAILED'};
-    return {decision:source.closeIssue?'closed':'checklist-updated',issue:issue.number,pr:pr.number,runId,revision,changes:plan.changes};
+    if(after?.number!==issue.number||after.pull_request||typeof after.body!=='string'||issueBodyDigest(after.body)!==plan.proposedBodySha256||after.state!==(source.closeIssue?'closed':'open')||(source.closeIssue&&after.state_reason!=='completed'))return {decision:'write-unconfirmed',reason:'READBACK_FAILED'};
+    return {decision:source.closeIssue?'closed':'checklist-updated',issue:issue.number,pr:pr.number,runId,revision,changes:plan.changes,...(ambiguousResponse?{recoveredByReadback:true}:{})};
   }catch{return writeStarted?{decision:'write-unconfirmed',reason:'WRITE_OR_READBACK_FAILED'}:blocked('EVIDENCE_UNAVAILABLE');}
 }
