@@ -1,0 +1,76 @@
+import {createHash} from 'node:crypto';
+import {issueBodyDigest} from './issue-acceptance.mjs';
+import {planChecklistReconciliation} from './issue-checklist-reconciliation.mjs';
+const sha=/^[a-f0-9]{40}$/;
+const id=n=>Number.isSafeInteger(n)&&n>0;
+const blocked=reason=>({decision:'blocked',reason});
+const skipped=reason=>({decision:'skipped',reason});
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const kinds=['implementation','ci','acceptance'];
+const matchesRun=(run,repository,branch,path,runId)=>run?.id===runId&&run.repository?.full_name===repository&&run.head_repository?.full_name===repository&&run.head_branch===branch&&run.event==='push'&&run.path===path&&run.status==='completed'&&run.conclusion==='success'&&sha.test(run.head_sha??'');
+
+// Scope: explicitly opted-in implementation-only issues. Deployment and
+// operational acceptance still use the existing strict approved writer.
+export async function reconcileMergedIssue({client,repository,runId,policy,apply=false}){
+  if(policy?.repository!==repository||policy.mergeDrivenImplementation!==true||
+    !Array.isArray(policy.reviewerIds)||!policy.reviewerIds.length||!policy.reviewerIds.every(id)||
+    typeof policy.ciWorkflow!=='string'||!/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/.test(policy.ciWorkflow)||!id(runId))return blocked('POLICY_INVALID');
+  let writeStarted=false;
+  try{
+    const meta=await client.getRepository(repository);
+    if(meta?.full_name!==repository||!meta.default_branch)return blocked('REPOSITORY_INVALID');
+    const branch=meta.default_branch, run=await client.getWorkflowRun(repository,runId);
+    if(!matchesRun(run,repository,branch,policy.ciWorkflow,runId))return skipped('NOT_SUCCESSFUL_MAIN_CI');
+    const revision=run.head_sha;
+    const prs=await client.listCommitPullRequests(repository,revision);
+    if(!Array.isArray(prs)||prs.length>=100)return blocked('PR_LOOKUP_INCOMPLETE');
+    const matches=prs.filter(p=>p.merge_commit_sha===revision&&p.base?.ref===branch&&p.base?.repo?.full_name===repository);
+    if(matches.length===0)return skipped('NO_EXACT_MERGED_PR');
+    if(matches.length!==1||!id(matches[0].number))return blocked('AMBIGUOUS_MERGE');
+    const pr=await client.getPullRequest(repository,matches[0].number);
+    if(pr?.number!==matches[0].number||pr.merged!==true||pr.merge_commit_sha!==revision||
+      pr.base?.ref!==branch||pr.base?.repo?.full_name!==repository||pr.head?.repo?.full_name!==repository||
+      !sha.test(pr.head?.sha??''))return blocked('MERGE_SCOPE_INVALID');
+    const file=await client.getMergedReconciliationRecord(repository,revision,pr.number);
+    if(file===null)return skipped('NO_RECONCILIATION_RECORD');
+    if(pr.merged_by?.type!=='User'||!policy.reviewerIds.includes(pr.merged_by.id))return blocked('UNAUTHORIZED_MERGE');
+    if((await client.getBranch(repository,branch))?.commit?.sha!==revision)return blocked('MAIN_ADVANCED');
+    const path='.appfactory/reconciliation/pr-'+pr.number+'.json';
+    if(file?.type!=='file'||file.path!==path||file.encoding!=='base64'||typeof file.content!=='string'||file.content.length>100000||!id(file.size)||file.size>65536)return blocked('RECORD_INVALID');
+    const bytes=Buffer.from(file.content,'base64');
+    if(bytes.length!==file.size)return blocked('RECORD_INVALID');
+    const source=JSON.parse(bytes.toString('utf8'));
+    // The record must also exist byte-for-byte on the merged PR head.
+    if(!sha.test(pr.head.sha??''))return blocked('PR_HEAD_INVALID');
+    const headFile=await client.getMergedReconciliationRecord(repository,pr.head.sha,pr.number);
+    if(headFile?.type!=='file'||headFile.path!==path||headFile.encoding!=='base64'||typeof headFile.content!=='string'||headFile.content.length>100000||headFile.size!==file.size||hash(Buffer.from(headFile.content,'base64'))!==hash(bytes))return blocked('RECORD_NOT_ON_PR_HEAD');
+    if(source?.version!==1||source.repository!==repository||source.pr!==pr.number||!id(source.issue)||
+      source.evidenceMode!=='implementation'||typeof source.closeIssue!=='boolean'||!['partial','full'].includes(source.scope)||
+      (source.closeIssue&&source.scope!=='full')||!Array.isArray(source.criteria)||source.criteria.length<1||source.criteria.length>50||
+      !source.criteria.every(c=>typeof c==='string'))return blocked('RECORD_INVALID');
+    const issue=await client.getIssue(repository,source.issue);
+    if(issue?.number!==source.issue||issue.pull_request||typeof issue.body!=='string'||Buffer.byteLength(issue.body,'utf8')>65536)return blocked('ISSUE_INVALID');
+    if(issue.state==='closed')return skipped('ALREADY_CLOSED');
+    if(issue.state!=='open'||!issue.body.split(/\r?\n/).includes('<!-- appfactory-reconciliation: implementation -->'))return blocked('ISSUE_NOT_OPTED_IN');
+    const record={...source,revision,criteria:source.criteria.map(id=>({id,status:'passed',evidence:kinds}))};
+    const recordDigest=hash(bytes);
+    // A trusted maintainer's actual merge approves the exact immutable record
+    // for implementation-only criteria; this is not deployment evidence.
+    const observed={repository,complete:true,issue:{number:issue.number,state:'OPEN',body:issue.body,updatedAt:issue.updated_at},
+      defaultBranchRevision:revision,recordDigest,review:{authorized:true,recordDigest,revision,criterionIds:source.criteria},
+      proofs:kinds.map(kind=>({id:kind,kind,verified:true,result:'success',repository,issue:issue.number,revision,criterionIds:source.criteria}))};
+    const plan=planChecklistReconciliation(record,observed,{implementationOnly:true});
+    if(!['eligible-for-review','no-change'].includes(plan.decision))return blocked('CHECKLIST_PLAN_BLOCKED');
+    if(source.closeIssue&&/\[ \]/.test(plan.proposedBody))return blocked('UNCHECKED_TASKS_REMAIN');
+    if(!apply)return {decision:'planned',issue:source.issue,pr:pr.number,changes:plan.changes,close:source.closeIssue};
+    if(plan.decision==='no-change'&&!source.closeIssue)return skipped('NO_CHANGE');
+    if((await client.getBranch(repository,branch))?.commit?.sha!==revision)return blocked('MAIN_ADVANCED');
+    const current=await client.getIssue(repository,issue.number);
+    if(current?.state!=='open'||current.number!==issue.number||current.updated_at!==plan.expectedUpdatedAt||issueBodyDigest(current.body)!==plan.expectedBodySha256)return blocked('STALE_ISSUE');
+    writeStarted=true;
+    await client.updateReconciledIssue(repository,issue.number,{body:plan.proposedBody,close:source.closeIssue});
+    const after=await client.getIssue(repository,issue.number);
+    if(after?.number!==issue.number||issueBodyDigest(after.body)!==plan.proposedBodySha256||after.state!==(source.closeIssue?'closed':'open'))return {decision:'write-unconfirmed',reason:'READBACK_FAILED'};
+    return {decision:source.closeIssue?'closed':'checklist-updated',issue:issue.number,pr:pr.number,runId,revision,changes:plan.changes};
+  }catch{return writeStarted?{decision:'write-unconfirmed',reason:'WRITE_OR_READBACK_FAILED'}:blocked('EVIDENCE_UNAVAILABLE');}
+}

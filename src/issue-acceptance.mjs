@@ -14,7 +14,7 @@ export function issueBodyDigest(body) {
 
 // A pure planner. 'observed' is supplied by a trusted reader, never by the
 // issue body or PR text. No network calls, permissions or issue mutations here.
-export function planAcceptance(record, observed) {
+export function planAcceptance(record, observed, {implementationOnly=false}={}) {
   const blocked = new Set();
   const add = reason => blocked.add(reason);
   const r = record ?? {};
@@ -45,7 +45,7 @@ export function planAcceptance(record, observed) {
     if (verified.some(p => !p || p.verified !== true || p.result !== 'success' ||
       p.repository !== r.repository || p.issue !== r.issue || p.revision !== r.revision ||
       !array(p.criterionIds).includes(criterion.id) || !stages.includes(p.kind))) add('EVIDENCE_UNVERIFIED');
-    for (const stage of stages) {
+    for (const stage of (implementationOnly ? stages.filter(s=>s!=='deployment') : stages)) {
       if (!verified.some(p => p?.kind === stage && p.verified === true && p.result === 'success')) add('MISSING_' + stage.toUpperCase());
     }
   }

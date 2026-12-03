@@ -1,0 +1,20 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {issueBodyDigest} from '../src/issue-acceptance.mjs';
+import {reconcileMergedIssue} from '../src/issue-reconciliation-merge.mjs';
+const repository='org/repo',revision='a'.repeat(40),head='b'.repeat(40),now='2026-12-03T10:00:00Z';
+function fixture(partial=false){
+ const body='<!-- appfactory-reconciliation: implementation -->\n- [ ] Deliver <!-- appfactory-criterion:C1 -->'+(partial?'\n- [ ] Remaining <!-- appfactory-criterion:C2 -->':'');
+ const issue={number:5,state:'open',body,updated_at:now};
+ const record={version:1,repository,pr:6,issue:5,issueBodySha256:issueBodyDigest(body),issueUpdatedAt:now,evidenceMode:'implementation',scope:partial?'partial':'full',closeIssue:!partial,criteria:['C1']};
+ const pr={number:6,merged:true,merge_commit_sha:revision,base:{ref:'main',repo:{full_name:repository}},head:{sha:head,repo:{full_name:repository}},merged_by:{type:'User',id:42}};
+ const run={id:7,repository:{full_name:repository},head_repository:{full_name:repository},head_branch:'main',event:'push',path:'.github/workflows/ci.yml',status:'completed',conclusion:'success',head_sha:revision};
+ const writes=[];const policy={repository,reviewerIds:[42],ciWorkflow:run.path,mergeDrivenImplementation:true};
+ const client={getRepository:async()=>({full_name:repository,default_branch:'main'}),getBranch:async()=>({commit:{sha:revision}}),getWorkflowRun:async()=>run,listCommitPullRequests:async()=>[pr],getPullRequest:async()=>pr,getIssue:async()=>({...issue}),getMergedReconciliationRecord:async()=>{const bytes=Buffer.from(JSON.stringify(record));return {type:'file',path:'.appfactory/reconciliation/pr-6.json',encoding:'base64',size:bytes.length,content:bytes.toString('base64')};},updateReconciledIssue:async(_,n,p)=>{assert.equal(n,5);writes.push(p);issue.body=p.body;if(p.close)issue.state='closed';}};
+ return {args:{client,repository,runId:7,policy,apply:true},issue,record,pr,run,writes};
+}
+test('exact trusted merged PR and successful main CI closes implementation-only issue',async()=>{const f=fixture();assert.equal((await reconcileMergedIssue(f.args)).decision,'closed');assert.equal(f.issue.state,'closed');assert.match(f.issue.body,/\[x\]/);assert.equal(f.writes.length,1);assert.equal((await reconcileMergedIssue(f.args)).decision,'skipped');assert.equal(f.writes.length,1);});
+test('partial merge checks only approved criterion and leaves issue open',async()=>{const f=fixture(true);assert.equal((await reconcileMergedIssue(f.args)).decision,'checklist-updated');assert.match(f.issue.body,/\[ \] Remaining/);assert.equal(f.issue.state,'open');});
+test('ordinary merge with no record safely skips',async()=>{const f=fixture();f.args.client.getMergedReconciliationRecord=async()=>null;f.pr.merged_by.id=99;assert.equal((await reconcileMergedIssue(f.args)).decision,'skipped');assert.equal(f.writes.length,0);});
+test('wrong maintainer, failed CI, stale issue, changed main, unmarked task or missing opt-in never writes',async()=>{for(const mutate of [f=>f.pr.merged_by.id=99,f=>f.run.conclusion='failure',f=>f.issue.body+=' changed',f=>f.args.client.getBranch=async()=>({commit:{sha:head}}),f=>{f.issue.body+='\n- [ ] Other';f.record.issueBodySha256=issueBodyDigest(f.issue.body);},f=>{f.issue.body=f.issue.body.replace('<!-- appfactory-reconciliation: implementation -->\n','');f.record.issueBodySha256=issueBodyDigest(f.issue.body);},f=>f.args.policy.mergeDrivenImplementation=false]){const f=fixture();mutate(f);assert.ok(['blocked','skipped'].includes((await reconcileMergedIssue(f.args)).decision));assert.equal(f.writes.length,0);}});
+test('mismatched PR head record blocks closure',async()=>{const f=fixture();const original=f.args.client.getMergedReconciliationRecord;f.args.client.getMergedReconciliationRecord=async(_,ref)=>ref===head?null:original();assert.equal((await reconcileMergedIssue(f.args)).reason,'RECORD_NOT_ON_PR_HEAD');assert.equal(f.writes.length,0);});

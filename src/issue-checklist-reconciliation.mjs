@@ -6,8 +6,8 @@ import { issueBodyDigest, planAcceptance } from './issue-acceptance.mjs';
 const marker = /^(\s*[-*+]\s+\[)([ xX])(\]\s+.*?\s+<!--\s*appfactory-criterion:([A-Za-z0-9][A-Za-z0-9_.-]{0,79})\s*-->\s*)$/;
 const markerHint = /<!--\s*appfactory-criterion\s*:/i;
 
-export function planChecklistReconciliation(record, observed) {
-  const gate = planAcceptance(record, observed);
+export function planChecklistReconciliation(record, observed, options) {
+  const gate = planAcceptance(record, observed, options);
   const body = observed?.issue?.body;
   const blocked = new Set(gate.reasons);
   if (gate.decision !== 'eligible-for-review' || typeof body !== 'string') {
