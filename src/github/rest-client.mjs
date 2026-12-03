@@ -142,6 +142,11 @@ export function createGitHubRestClient({
       });
     },
 
+    getCommit(repositoryFullName, revision) {
+      if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw Error('Invalid commit revision.');
+      return request('GET', repositoryPath(repositoryFullName) + '/commits/' + revision, {query:{per_page:300}});
+    },
+
     listCommitPullRequests(repositoryFullName, revision) {
       if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw Error('Invalid commit revision.');
       return request('GET', repositoryPath(repositoryFullName) + '/commits/' + revision + '/pulls', {query:{per_page:100}});
