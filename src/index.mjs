@@ -37,6 +37,8 @@ const repositoryFullName = process.env.GITHUB_REPOSITORY;
 const rawEventName = process.env.GITHUB_EVENT_NAME;
 const eventName = rawEventName === 'pull_request_target' ? 'pull_request' : rawEventName;
 const eventPath = process.env.GITHUB_EVENT_PATH;
+// Only explicit issue-number input may opt workflow_run into single-issue sync.
+const explicitIssueSync = Boolean(manualIssueNumber) && ['workflow_dispatch','workflow_run'].includes(eventName);
 
 if (!repositoryFullName) throw new Error('GITHUB_REPOSITORY is not available.');
 if (!fs.existsSync(configPath)) throw new Error(`Project config not found: ${configPath}`);
@@ -729,7 +731,7 @@ async function schemaIssuesForCurrentEvent() {
     return event.issue ? [event.issue] : [];
   }
 
-  if (eventName === 'workflow_dispatch' && manualIssueNumber) {
+  if (explicitIssueSync) {
     return [await loadIssue(manualIssueNumber)];
   }
 
@@ -816,7 +818,9 @@ async function runProjectSyncPhase() {
   });
   const project = await fetchProject(resolution.project.id);
 
-  if (eventName === 'workflow_dispatch') {
+  if (explicitIssueSync) {
+    await handleManualIssue(project, { reconcileSchema: false });
+  } else if (eventName === 'workflow_dispatch') {
     if (manualIssueNumber) {
       await handleManualIssue(project, { reconcileSchema: false });
     } else if (isBootstrapEnabled(config)) {
@@ -854,7 +858,9 @@ async function runProjectAutomation() {
     bootstrapAlreadyRan = true;
   }
 
-  if (eventName === 'workflow_dispatch') {
+  if (explicitIssueSync) {
+    await handleManualIssue(project);
+  } else if (eventName === 'workflow_dispatch') {
     if (manualIssueNumber) {
       await handleManualIssue(project);
     } else if (isBootstrapEnabled(config)) {
