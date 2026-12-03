@@ -10,7 +10,7 @@ function fixture(partial=false){
  const pr={number:6,merged:true,merge_commit_sha:revision,base:{ref:'main',repo:{full_name:repository}},head:{sha:head,repo:{full_name:repository}},merged_by:{type:'User',id:42}};
  const run={id:7,repository:{full_name:repository},head_repository:{full_name:repository},head_branch:'main',event:'push',path:'.github/workflows/ci.yml',status:'completed',conclusion:'success',head_sha:revision};
  const writes=[];const policy={repository,reviewerIds:[42],ciWorkflow:run.path,mergeDrivenImplementation:true};
- const client={getRepository:async()=>({full_name:repository,default_branch:'main'}),getBranch:async()=>({commit:{sha:revision}}),getWorkflowRun:async()=>run,getCommit:async()=>({sha:revision,files:[{filename:'.appfactory/reconciliation/pr-6.json',status:'added'}]}),listCommitPullRequests:async()=>{throw Error('association listing must not be called');},getPullRequest:async()=>pr,getIssue:async()=>({...issue}),getMergedReconciliationRecord:async()=>{const bytes=Buffer.from(JSON.stringify(record));return {type:'file',path:'.appfactory/reconciliation/pr-6.json',encoding:'base64',size:bytes.length,content:bytes.toString('base64')};},updateReconciledIssue:async(_,n,p)=>{assert.equal(n,5);writes.push(p);issue.body=p.body;if(p.close)issue.state='closed';}};
+ const client={getRepository:async()=>({full_name:repository,default_branch:'main'}),getBranch:async()=>({commit:{sha:revision}}),getWorkflowRun:async()=>run,getCommit:async()=>({sha:revision,files:[{filename:'.appfactory/reconciliation/pr-6.json',status:'added'}]}),listCommitPullRequests:async()=>{throw Error('association listing must not be called');},getPullRequest:async()=>pr,getIssue:async()=>({...issue}),getMergedReconciliationRecord:async()=>{const bytes=Buffer.from(JSON.stringify(record));return {type:'file',path:'.appfactory/reconciliation/pr-6.json',encoding:'base64',size:bytes.length,content:bytes.toString('base64')};},updateReconciledIssue:async(_,n,p)=>{assert.equal(n,5);writes.push(p);issue.body=p.body;if(p.close){issue.state='closed';issue.state_reason='completed';}}};
  return {args:{client,repository,runId:7,policy,apply:true},issue,record,pr,run,writes};
 }
 test('exact trusted merged PR and successful main CI closes implementation-only issue',async()=>{const f=fixture();assert.equal((await reconcileMergedIssue(f.args)).decision,'closed');assert.equal(f.issue.state,'closed');assert.match(f.issue.body,/\[x\]/);assert.equal(f.writes.length,1);assert.equal((await reconcileMergedIssue(f.args)).decision,'skipped');assert.equal(f.writes.length,1);});
@@ -51,4 +51,32 @@ test('no authoritative alternative means exact safe diagnostics and no writes',a
 test('GraphQL recovery never bypasses maintainer authorization',async()=>{
  const f=fixture();f.args.client.getPullRequest=async()=>({number:6});f.args.client.getPullRequestMergeEvidence=async()=>({...f.pr,merged_by:{type:'Bot',id:42}});
  assert.equal((await reconcileMergedIssue(f.args)).reason,'UNAUTHORIZED_MERGE');assert.equal(f.writes.length,0);
+});
+
+test('lost PATCH response after committed closure is recovered by exact readback, never another write',async()=>{
+ const f=fixture(),write=f.args.client.updateReconciledIssue;
+ f.args.client.updateReconciledIssue=async(...args)=>{await write(...args);throw new Error('transport timeout after commit');};
+ const result=await reconcileMergedIssue(f.args);
+ assert.equal(result.decision,'closed');assert.equal(result.recoveredByReadback,true);assert.equal(f.writes.length,1);
+});
+test('ambiguous failure before mutation never retries PATCH or signals closure',async()=>{
+ const f=fixture();let calls=0;
+ f.args.client.updateReconciledIssue=async()=>{calls++;throw Error('connection lost');};
+ const result=await reconcileMergedIssue(f.args);assert.equal(result.decision,'write-unconfirmed');assert.equal(result.reason,'READBACK_FAILED');assert.equal(calls,1);assert.equal(f.issue.state,'open');
+});
+test('rate-limit response stops without another read or mutation',async()=>{
+ const f=fixture();let calls=0,readsAfter=0,failed=false;const get=f.args.client.getIssue;
+ f.args.client.getIssue=async(...a)=>{if(failed)readsAfter++;return get(...a);};
+ f.args.client.updateReconciledIssue=async()=>{calls++;failed=true;throw Object.assign(Error('rate limited'),{status:429});};
+ const result=await reconcileMergedIssue(f.args);assert.equal(result.reason,'WRITE_HTTP_REJECTED');assert.equal(calls,1);assert.equal(readsAfter,0);
+});
+test('a mismatching or unavailable readback after write cannot signal completion',async()=>{
+ for(const change of [f=>{f.issue.body+=' concurrent edit';},f=>{f.issue.state_reason='not_planned';},f=>{f.args.client.getIssue=async()=>{throw Error('read unavailable');};}]){
+  const f=fixture(),write=f.args.client.updateReconciledIssue;f.args.client.updateReconciledIssue=async(...a)=>{await write(...a);change(f);throw Error('response lost');};
+  assert.equal((await reconcileMergedIssue(f.args)).decision,'write-unconfirmed');assert.equal(f.writes.length,1);
+ }
+});
+test('partial write can recover the exact body while preserving open state',async()=>{
+ const f=fixture(true),write=f.args.client.updateReconciledIssue;f.args.client.updateReconciledIssue=async(...a)=>{await write(...a);throw Object.assign(Error('server error'),{status:502});};
+ const result=await reconcileMergedIssue(f.args);assert.equal(result.decision,'checklist-updated');assert.equal(result.recoveredByReadback,true);assert.equal(f.issue.state,'open');assert.equal(f.writes.length,1);
 });
