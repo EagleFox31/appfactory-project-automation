@@ -1,0 +1,91 @@
+name: Reusable issue reconciliation apply
+
+on:
+  workflow_call:
+    inputs:
+      appfactory_ref:
+        required: true
+        type: string
+      approval_pr:
+        required: true
+        type: number
+      mode:
+        description: "plan prints the exact approval digest; apply requires an independent approved review."
+        required: false
+        type: string
+        default: plan
+    outputs:
+      issue_number:
+        description: "Issue to synchronize through the existing Project workflow after confirmed write."
+        value: ${{ jobs.apply.outputs.issue_number }}
+
+permissions: {}
+
+jobs:
+  plan:
+    if: ${{ inputs.mode == 'plan' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory-runtime
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Plan exact issue update
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RECONCILIATION_APPROVAL_PR: ${{ inputs.approval_pr }}
+          RECONCILIATION_MODE: plan
+        run: node .appfactory-runtime/src/issue-reconciliation-apply-cli.mjs
+
+  apply:
+    if: ${{ inputs.mode == 'apply' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: issue-reconciliation-apply-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: read
+      deployments: read
+    outputs:
+      issue_number: ${{ steps.write.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory-runtime
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - id: write
+        name: Apply verified checklist or closure
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RECONCILIATION_APPROVAL_PR: ${{ inputs.approval_pr }}
+          RECONCILIATION_MODE: apply
+        run: node .appfactory-runtime/src/issue-reconciliation-apply-cli.mjs

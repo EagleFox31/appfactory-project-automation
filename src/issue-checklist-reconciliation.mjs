@@ -35,7 +35,15 @@ export function planChecklistReconciliation(record, observed) {
     entries.set(criterionId,{ index:i, match });
   }
   const ids = record.criteria.map(c=>c.id);
-  if (entries.size !== ids.length || !ids.every(id=>entries.has(id))) blocked.add('CHECKLIST_CRITERIA_MISMATCH');
+  // Partial, explicitly approved records may update a subset; full closure
+  // still requires every marked criterion and forbids unmarked tasks.
+  const partial=record.scope==='partial' && record.closeIssue!==true;
+  if ((!partial && entries.size !== ids.length) || !ids.every(id=>entries.has(id))) blocked.add('CHECKLIST_CRITERIA_MISMATCH');
+  if(record.closeIssue===true){
+    for(let i=0;i<parts.length;i+=2){
+      if(/\[[ xX]\]/.test(parts[i]) && ![...entries.values()].some(e=>e.index===i)) blocked.add('UNMAPPED_CHECKLIST_TASK');
+    }
+  }
   if (blocked.size) return {decision:'blocked',reasons:[...blocked].sort(),changes:[]};
   const changes = [];
   for (const id of ids) {

@@ -17,7 +17,7 @@ import {
   mergeSingleSelectOptions,
   normalize,
   parseIssueNumber,
-  pullRequestTargetStatus,
+  linkedIssueTargetStatus,
   validateConfig
 } from './lib.mjs';
 
@@ -776,19 +776,13 @@ async function handlePullRequestEvent(project, { reconcileSchema = true } = {}) 
   }
 
   if (reconcileSchema && isBootstrapEnabled(config)) await ensureProjectSchema(project, issues);
-  const targetStatus = pullRequestTargetStatus(
-    { action: event.action, merged: pullRequest.merged, draft: pullRequest.draft },
-    config.statusTransitions
-  );
-
-  if (!targetStatus) {
-    console.log(`No status transition configured for PR action ${event.action}.`);
-    return;
-  }
-
-  for (const issue of issues) {
-    const { itemId } = await ensureProjectItem(project.id, issue.id);
-    await applyIssueFields(project, issue, itemId, targetStatus);
+  for (const linked of issues) {
+    const issue=await loadIssue(linked.number);
+    const targetStatus=linkedIssueTargetStatus(issue.state,
+      {action:event.action,merged:pullRequest.merged,draft:pullRequest.draft},config.statusTransitions);
+    if(!targetStatus)continue;
+    const {itemId}=await ensureProjectItem(project.id,issue.id);
+    await applyIssueFields(project,issue,itemId,targetStatus);
     console.log(`PR lifecycle moved Issue #${issue.number} -> ${targetStatus}`);
   }
 }
