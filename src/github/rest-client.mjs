@@ -139,6 +139,20 @@ export function createGitHubRestClient({
       return request('GET', repositoryPath(repositoryFullName) + '/pulls/' + number);
     },
 
+    async listPullRequestReviews(repositoryFullName, number) {
+      if (!Number.isSafeInteger(number) || number < 1) throw new Error('PR number required.');
+      const reviews = [];
+      for (let page = 1; page <= 20; page++) {
+        const result = await request('GET', repositoryPath(repositoryFullName) + '/pulls/' + number + '/reviews', {
+          query: { per_page: 100, page }
+        });
+        if (!Array.isArray(result)) throw new Error('Invalid PR review collection.');
+        reviews.push(...result);
+        if (result.length < 100) return reviews;
+      }
+      throw new Error('PR review collection incomplete.');
+    },
+
     getWorkflowRun(repositoryFullName, id) {
       if (!Number.isSafeInteger(id) || id < 1) throw new Error('Workflow run ID required.');
       return request('GET', repositoryPath(repositoryFullName) + '/actions/runs/' + id);
