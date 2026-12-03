@@ -3,6 +3,11 @@ name: Reusable Project automation
 on:
   workflow_call:
     inputs:
+      report_only:
+        description: Scan issues and merged PRs without modifying GitHub Projects or issues.
+        required: false
+        type: boolean
+        default: false
       authentication:
         description: Credential source. Use token for PAT or broker-user for brokered authorization; github-app-user remains a compatible alias.
         required: false
@@ -52,7 +57,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  report:
+    if: ${{ inputs.report_only }}
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Read-only issue evidence report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .appfactory/src/issue-reconciliation-report.mjs
+
   validate:
+    if: ${{ !inputs.report_only }}
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: 2
     permissions: {}
