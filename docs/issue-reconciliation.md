@@ -11,3 +11,7 @@ Next increments: explicit versioned acceptance evidence, read-only scheduled aud
 ## Read-only pilot mode
 
 Call the existing reusable Project Automation workflow with `report_only: true` and matching immutable workflow/runtime revisions. The report uses the caller's built-in read-only GitHub token; it bypasses the Project broker, bootstrap, schema updates and item synchronization. Up to 2,000 open issues and 500 merged PRs are scanned, with explicit incomplete status. It never changes issue state or Project fields. Pilot acceptance requires a real consumer workflow run; text references remain advisory.
+
+### Isolated reusable workflow boundary
+
+Consumers granting only repository read permissions should call `.github/workflows/reusable-issue-reconciliation.yml` at an immutable reviewed revision, with the same `appfactory_ref`. Keep the existing consumer workflow and mutually exclusive manual dispatch conditions. The standalone reusable entrypoint shares the exact report collector and CLI; it declares no OIDC or Project write capability. The original mixed workflow also declares broker jobs, whose permissions may be validated before job conditions are evaluated. Do not grant additional permissions to the audit caller to work around startup validation. The earlier report_only input remains backward compatible for existing callers; use the isolated entrypoint for least privilege.
