@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "name": "AppFactory Project Automation",
   "stage": "production",
-  "tagline": "A reusable GitHub Action and versioned workflows for Project lifecycle, backlog imports, governance and scoped release/CI utilities.",
+  "tagline": "A reusable GitHub Action and versioned workflows for Project lifecycle, evidence-gated issue completion, backlog imports, governance and scoped release/CI utilities.",
   "problem": "Teams lose status accuracy when issue metadata, PR reviews and GitHub Projects are managed separately, or when ad-hoc automation is copied per repository.",
   "scenario": "A product owner configures project metadata, adopts a pinned reusable workflow and authorizes the broker once. Issue and PR events reconcile board state without leaving a long-lived personal access token in each repository.",
   "differentiation": "Convergent project reconciliation plus optional immutable OIDC-broker authorization make automation reusable without sharing business-specific phases or secrets between repos.",
   "architecture": "Consumer GitHub events -> reviewed reusable workflow + OIDC broker -> GitHub Projects field/issue reconciliation; independent opt-in governance, impact-aware CI and release workflows.",
-  "limitations": "A successful workflow run does not by itself prove board field changes when a job was skipped; broker authorization, configured scopes and repository ownership still determine live behavior.",
+  "limitations": "A successful workflow run does not by itself prove board field changes when a job was skipped; broker authorization, configured scopes and repository ownership still determine live behavior. Automatic issue completion requires explicit opt-in, approved criteria, trusted merge provenance and successful default-branch CI. Recovery is bounded; implementation acceptance does not establish production deployment.",
   "capabilities": [
     {
       "name": "Project Action",
@@ -26,6 +26,12 @@
       "status": "shipped",
       "description": "Source-backed implementation and documentation: broker trust model.",
       "evidence": "docs/project-github-app-user-onboarding.md"
+    },
+    {
+      "name": "Merge-driven issue reconciliation",
+      "status": "shipped",
+      "description": "Opt-in implementation-only acceptance records authorize checklist updates and issue closure after exact merged-commit CI, with live Project synchronization and bounded recovery.",
+      "evidence": ".github/workflows/reusable-merge-issue-reconciliation.yml"
     }
   ],
   "roadmap": [
@@ -52,7 +58,8 @@
   "requiredHeadings": [
     "What it does",
     "Implementation status",
-    "Security boundary"
+    "Security boundary",
+    "Merge-driven issue reconciliation"
   ],
   "requiredTerms": [
     "Projects",
@@ -66,12 +73,14 @@
     "action.yml",
     "docs/project-github-app-user-onboarding.md",
     "examples/project-automation.yml",
-    "docs/impact-aware-ci.md"
+    "docs/impact-aware-ci.md",
+    ".github/workflows/reusable-merge-issue-reconciliation.yml",
+    "docs/issue-reconciliation-merge.md"
   ],
   "presentation": {
     "variant": "centered",
     "headline": "One project workflow. Reused across repositories.",
-    "summary": "A reusable GitHub Action and versioned workflows for Project lifecycle, backlog imports, governance and scoped release/CI utilities.",
+    "summary": "A reusable GitHub Action and versioned workflows for Project lifecycle, evidence-gated issue completion, backlog imports, governance and scoped release/CI utilities.",
     "badges": [
       {
         "label": "Lifecycle",
@@ -102,6 +111,10 @@
       {
         "label": "Capabilities",
         "href": "#what-lives-in-this-repository"
+      },
+      {
+        "label": "Issue reconciliation",
+        "href": "#merge-driven-issue-reconciliation"
       },
       {
         "label": "Lifecycle",
