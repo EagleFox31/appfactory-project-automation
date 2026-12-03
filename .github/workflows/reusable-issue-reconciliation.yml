@@ -40,4 +40,13 @@ jobs:
       - name: Read-only issue evidence report
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          APPFACTORY_RUNTIME_REVISION: ${{ inputs.appfactory_ref }}
+          RECONCILIATION_SNAPSHOT_PATH: ${{ runner.temp }}/appfactory-issue-reconciliation-v1.json
         run: node .appfactory/src/issue-reconciliation-report.mjs
+      - name: Publish bounded reconciliation snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: appfactory-issue-reconciliation-v1
+          path: ${{ runner.temp }}/appfactory-issue-reconciliation-v1.json
+          if-no-files-found: error
+          retention-days: 7
