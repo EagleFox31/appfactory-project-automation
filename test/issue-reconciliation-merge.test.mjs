@@ -18,3 +18,15 @@ test('partial merge checks only approved criterion and leaves issue open',async(
 test('ordinary merge with no record safely skips',async()=>{const f=fixture();f.args.client.getMergedReconciliationRecord=async()=>null;f.pr.merged_by.id=99;assert.equal((await reconcileMergedIssue(f.args)).decision,'skipped');assert.equal(f.writes.length,0);});
 test('wrong maintainer, failed CI, stale issue, changed main, unmarked task or missing opt-in never writes',async()=>{for(const mutate of [f=>f.pr.merged_by.id=99,f=>f.run.conclusion='failure',f=>f.issue.body+=' changed',f=>f.args.client.getBranch=async()=>({commit:{sha:head}}),f=>{f.issue.body+='\n- [ ] Other';f.record.issueBodySha256=issueBodyDigest(f.issue.body);},f=>{f.issue.body=f.issue.body.replace('<!-- appfactory-reconciliation: implementation -->\n','');f.record.issueBodySha256=issueBodyDigest(f.issue.body);},f=>f.args.policy.mergeDrivenImplementation=false]){const f=fixture();mutate(f);assert.ok(['blocked','skipped'].includes((await reconcileMergedIssue(f.args)).decision));assert.equal(f.writes.length,0);}});
 test('mismatched PR head record blocks closure',async()=>{const f=fixture();const original=f.args.client.getMergedReconciliationRecord;f.args.client.getMergedReconciliationRecord=async(_,ref)=>ref===head?null:original();assert.equal((await reconcileMergedIssue(f.args)).reason,'RECORD_NOT_ON_PR_HEAD');assert.equal(f.writes.length,0);});
+
+test('association lookup lag falls back to exact bounded closed PR discovery',async()=>{
+ const f=fixture();f.args.client.listCommitPullRequests=async()=>[];
+ f.args.client.listRecentClosedPullRequests=async(repo,branch)=>{assert.equal(repo,repository);assert.equal(branch,'main');return [{...f.pr,merge_commit_sha:head},f.pr];};
+ assert.equal((await reconcileMergedIssue(f.args)).decision,'closed');assert.equal(f.writes.length,1);
+});
+test('fallback cannot authorize a different commit or ambiguous match',async()=>{
+ for(const rows of [f=>[{...f.pr,merge_commit_sha:head}],f=>[f.pr,{...f.pr,number:99}]]){
+  const f=fixture();f.args.client.listCommitPullRequests=async()=>[];f.args.client.listRecentClosedPullRequests=async()=>rows(f);
+  assert.ok(['skipped','blocked'].includes((await reconcileMergedIssue(f.args)).decision));assert.equal(f.writes.length,0);
+ }
+});
