@@ -5,12 +5,12 @@
 
 ### One project workflow. Reused across repositories.
 
-**A reusable GitHub Action and versioned workflows for Project lifecycle, backlog imports, governance and scoped release/CI utilities.**
+**A reusable GitHub Action and versioned workflows for Project lifecycle, evidence-gated issue completion, backlog imports, governance and scoped release/CI utilities.**
 
 [![Lifecycle: active](https://img.shields.io/badge/Lifecycle-active-0969da)](#implementation-status)
 [![Engineering: RAIDER](https://img.shields.io/badge/Engineering-RAIDER-263238)](#security-boundary)
 
-[**Overview**](#what-it-does) · [**Maturity**](#implementation-status) · [**Quick start**](#project-automation-quick-start) · [**Capabilities**](#what-lives-in-this-repository) · [**Lifecycle**](#workflow-at-a-glance) · [**OIDC**](#security-boundary) · [**Docs**](docs/project-github-app-user-onboarding.md)
+[**Overview**](#what-it-does) · [**Maturity**](#implementation-status) · [**Quick start**](#project-automation-quick-start) · [**Capabilities**](#what-lives-in-this-repository) · [**Issue reconciliation**](#merge-driven-issue-reconciliation) · [**Lifecycle**](#workflow-at-a-glance) · [**OIDC**](#security-boundary) · [**Docs**](docs/project-github-app-user-onboarding.md)
 
 </div>
 
@@ -19,7 +19,7 @@
 
 ## What it does
 
-A product owner configures project metadata, adopts a pinned reusable workflow and authorizes the broker once. Issue and PR events reconcile board state without leaving a long-lived personal access token in each repository.
+A product owner configures project metadata, adopts a pinned reusable workflow and authorizes the broker once. Issue and PR events reconcile board state without leaving a long-lived personal access token in each repository. The opt-in merge-driven extension also reconciles implementation acceptance checklists and closes fully satisfied issues after successful default-branch CI.
 
 ## Implementation status
 
@@ -59,6 +59,7 @@ Project automation is the main product and the Marketplace Action. This reposito
 | Capability | Entry point | Purpose |
 | --- | --- | --- |
 | **GitHub Project automation** | `EagleFox31/appfactory-project-automation@v1` | Bootstrap/reconcile Projects, import backlog, apply metadata and synchronize Issue/PR lifecycle |
+| **Merge-driven issue reconciliation** | [`.github/workflows/reusable-merge-issue-reconciliation.yml@reviewed-SHA`](.github/workflows/reusable-merge-issue-reconciliation.yml) | Verify approved implementation criteria, update checklists, close completed issues and resynchronize live Project state ([contract](docs/issue-reconciliation-merge.md)) |
 | **Repository Governance** | `EagleFox31/appfactory-project-automation@v1` | Plan and reconcile default-branch protection while preserving existing repository rules |
 | **Standard product releases** | `.github/workflows/reusable-release.yml@v1` | Release Please, semantic versioning, tags and GitHub Releases |
 | **.NET desktop releases** | `.github/workflows/release-dotnet-desktop.yml@v1` | Release Please + deterministic `dotnet publish` + versioned ZIP + SHA-256 checksum |
@@ -116,10 +117,50 @@ Issue opened / reopened
    Validation
         │
         ▼
-       Done     ← merged / closed work
+       Done     ← completed / closed issue
 ```
 
 The built-in `appfactory-product` template provides this default lifecycle while allowing each consuming repository to define its own product phases.
+
+## Merge-driven issue reconciliation
+
+> **New in December 2026 — shipped as an opt-in, SHA-pinned workflow.** The existing Project lifecycle engine now has a companion acceptance reconciler. It is not a second Project automation service.
+
+Ordinary Issue/PR synchronization maintains board metadata and lifecycle. The merge-driven writer independently verifies an authorized merged PR, its exact successful push CI run on the current default branch, a new immutable acceptance record and the live issue snapshot. Only explicitly approved, marked implementation criteria may be updated. A partial delivery leaves the issue open; a full approved delivery can close it as completed when every task is satisfied. The existing Project engine then reads live issue state and synchronizes the board.
+
+```mermaid
+flowchart TD
+  A["Reviewed PR and acceptance record"] --> B["Authorized merge"]
+  B --> C{"Exact default-branch CI passed?"}
+  C -- No --> X["No issue mutation"]
+  C -- Yes --> D{"Policy, record and issue snapshot valid?"}
+  D -- No --> X
+  D -- Yes --> E["Check approved criteria"]
+  E --> F{"Full closure authorized?"}
+  F -- Partial --> G["Keep issue open"]
+  F -- Full, all tasks satisfied --> H["Close as completed"]
+  G --> I["Existing Project sync reads live state"]
+  H --> I
+  I --> J["Closed issue maps to Done"]
+```
+
+### Enable the extension
+
+1. Adopt the existing Project workflow and explicitly opt in through `.github/issue-reconciliation-policy.json`: repository identity, allowed numeric maintainer IDs, exact CI workflow path and `mergeDrivenImplementation: true`.
+2. Add the standalone `<!-- appfactory-reconciliation: implementation -->` marker to an implementation-only issue. Assign unique `appfactory-criterion` identifiers to the acceptance checklist.
+3. Reference the issue using `Refs #N` rather than native closing keywords when closure must wait for CI. Add a new `.appfactory/reconciliation/pr-<PR number>.json` record containing the exact original body SHA-256, update timestamp, approved criterion IDs, scope and closure intent.
+4. Wire the successful default-branch CI completion event to [the reusable writer](.github/workflows/reusable-merge-issue-reconciliation.yml), then pass its confirmed issue-number output to the existing [Project workflow](.github/workflows/reusable-project-automation.yml). Use the same reviewed immutable commit for each workflow reference and its own `appfactory_ref`; the writer and Project workflow may have different reviewed pins.
+
+The complete schema, policy and recovery procedure live in the [merge-driven reconciliation contract](docs/issue-reconciliation-merge.md). The [AppFactory integration](https://github.com/Trigenys/appfactory#merge-driven-issue-reconciliation) shows how the platform consumes this shared capability. New generated repositories still require explicit writer opt-in; the Marketplace `@v1` entry point alone does not activate it.
+
+### Qualified behavior and boundaries
+
+- The real SEO Monitor pilot closed an implementation-only issue and synchronized its Project to Done; a second qualification resynchronized the already-completed issue without another issue mutation. The dated workflow evidence and runbook are recorded in the [contract](docs/issue-reconciliation-merge.md).
+- The serialized writer uses the native bounded GitHub Actions queue (up to 100 pending jobs). An uncertain write is checked by exact readback, never blindly repeated. A qualified rerun can request Project resynchronization for an already completed issue.
+- Stale snapshots, advanced default-branch revisions, unauthorized merges, ambiguous records and incomplete criteria block new issue mutations. Ordinary merges without a record are ignored.
+- Implementation acceptance is not deployment or operational acceptance. The runtime does not independently infer that a criterion is implemented from prose or code; the trusted maintainer approves the exact recorded scope. Unattended retries, exactly-once delivery and atomic compare-and-swap are not guaranteed.
+
+No new service or credentials are required beyond the existing authorized Project workflow and the scoped GitHub job token. The historical lifecycle feature remains independently usable.
 
 ## Project automation quick start
 
@@ -217,7 +258,7 @@ After bootstrap, normal Issue and pull-request events keep the Project synchroni
 - apply Priority, Work type, Phase and Size metadata;
 - move draft-linked work to `In Progress`;
 - move ready pull requests to `Review`;
-- move merged/closed work to `Done`;
+- synchronize closed issues to `Done`; the current qualified runtime does not mark an open issue Done merely because a linked PR merged;
 - manually resync one Issue;
 - preserve repository-specific overrides through a local JSON config.
 
@@ -452,7 +493,7 @@ For Project automation:
 - consumers using `pull_request_target` must checkout the trusted default branch rather than untrusted PR code;
 - zero-PAT consumers obtain a short-lived Project token through GitHub Actions OIDC and the broker; no reusable Project credential is stored in the consumer repository;
 - the legacy PAT path still masks the explicitly supplied token and is kept only for backward compatibility;
-- built-in `GITHUB_TOKEN` permissions can stay read-only;
+- built-in `GITHUB_TOKEN` permissions can stay read-only for ordinary Project synchronization; the opt-in reconciliation writer separately requires narrowly scoped `issues: write`, `contents: read`, `pull-requests: read` and `actions: read`;
 - Project/field/option IDs are discovered at runtime rather than copied into source;
 - bootstrap only mutates the explicitly configured Project owner/title and consuming repository;
 - existing field options are preserved during reconciliation;
