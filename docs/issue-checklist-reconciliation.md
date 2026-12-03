@@ -1,0 +1,7 @@
+# Checklist reconciliation (plan only)
+
+Pilot qualification: [SEO Monitor run 47091900973](https://github.com/Trigenys/trigenys-seo-monitor/actions/runs/47091900973) succeeded on consumer revision 2458c60d4ed7255db02747df7aff4d8ee73b50b2. The isolated report scanned 23 open issues and 36 merged PRs, found three advisory candidates (#3, #5, #28), and skipped the normal Project sync job. No issue mutation was performed.
+
+The checklist planner requires a passing v1 acceptance gate and an exact one-to-one mapping between reviewed criterion IDs and explicitly marked Markdown task lines. Example: `- [ ] Deploy service <!-- appfactory-criterion:C1 -->`. Legacy unmarked lists are never inferred or modified. Duplicate, invalid or missing markers block the entire plan. Fenced examples are ignored. Only the single checkbox character changes; line endings and unrelated text are preserved. Already checked items are idempotent.
+
+The plan contains the expected body digest and update timestamp, proposed body/digest and changed criterion IDs. It does not perform GitHub writes. The future trusted observation adapter must validate evidence and authorization; apply must re-read issue state, handle concurrent modifications safely, obtain explicit approval and record an audit trail. This strict first version plans only when every reviewed criterion is accepted; partially validated tickets still require manual handling. Never close historical reports merely because they are referenced.
