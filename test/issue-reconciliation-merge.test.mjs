@@ -37,3 +37,18 @@ test('ambiguous, reused, truncated or foreign commit diff cannot authorize write
   const f=fixture();f.args.client.getCommit=async()=>commit;assert.equal((await reconcileMergedIssue(f.args)).decision,'blocked');assert.equal(f.writes.length,0);
  }
 });
+
+test('independent complete merge evidence recovers incomplete REST shape',async()=>{
+ const f=fixture();f.args.client.getPullRequest=async()=>({number:6,merged:true,merge_commit_sha:revision,base:'main'});
+ f.args.client.getPullRequestMergeEvidence=async(repo,n)=>{assert.equal(repo,repository);assert.equal(n,6);return f.pr;};
+ assert.equal((await reconcileMergedIssue(f.args)).decision,'closed');assert.equal(f.writes.length,1);
+});
+test('no authoritative alternative means exact safe diagnostics and no writes',async()=>{
+ const f=fixture();f.args.client.getPullRequest=async()=>({number:6,merged:true,merge_commit_sha:revision});
+ f.args.client.getPullRequestMergeEvidence=async()=>({...f.pr,merge_commit_sha:head});
+ const result=await reconcileMergedIssue(f.args);assert.equal(result.reason,'MERGE_SCOPE_INVALID');assert.ok(result.restFailures.includes('BASE_BRANCH'));assert.deepEqual(result.graphqlFailures,['MERGE_SHA']);assert.equal(f.writes.length,0);
+});
+test('GraphQL recovery never bypasses maintainer authorization',async()=>{
+ const f=fixture();f.args.client.getPullRequest=async()=>({number:6});f.args.client.getPullRequestMergeEvidence=async()=>({...f.pr,merged_by:{type:'Bot',id:42}});
+ assert.equal((await reconcileMergedIssue(f.args)).reason,'UNAUTHORIZED_MERGE');assert.equal(f.writes.length,0);
+});

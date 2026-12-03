@@ -177,6 +177,22 @@ export function createGitHubRestClient({
       return request('GET', repositoryPath(repositoryFullName) + '/pulls/' + number);
     },
 
+    async getPullRequestMergeEvidence(repositoryFullName, number) {
+      if (!Number.isSafeInteger(number) || number < 1) throw Error('PR number required.');
+      const {owner,repository}=parseRepositoryFullName(repositoryFullName);
+      const result=await request('POST','/graphql',{body:{
+        query:'query ReconciliationMerge($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){number merged mergeCommit{oid} baseRefName baseRepository{nameWithOwner} headRepository{nameWithOwner} headRefOid mergedBy{__typename ... on User{databaseId}}}}}',
+        variables:{owner,name:repository,number}
+      }});
+      if(result?.errors?.length||result?.data?.repository?.nameWithOwner!==repositoryFullName)throw Error('GraphQL merge evidence unavailable.');
+      const pr=result.data.repository.pullRequest;
+      if(!pr)throw Error('GraphQL PR unavailable.');
+      return {number:pr.number,merged:pr.merged,merge_commit_sha:pr.mergeCommit?.oid,
+        base:{ref:pr.baseRefName,repo:{full_name:pr.baseRepository?.nameWithOwner}},
+        head:{sha:pr.headRefOid,repo:{full_name:pr.headRepository?.nameWithOwner}},
+        merged_by:{type:pr.mergedBy?.__typename,id:pr.mergedBy?.databaseId}};
+    },
+
     async listPullRequestReviews(repositoryFullName, number) {
       if (!Number.isSafeInteger(number) || number < 1) throw new Error('PR number required.');
       const reviews = [];

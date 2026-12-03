@@ -32,10 +32,29 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     if(records.length!==1||records[0].status!=='added')return blocked('AMBIGUOUS_OR_REUSED_RECORD');
     const candidate=Number(records[0].filename.match(/pr-(\d+)\.json$/)[1]);
     if(!id(candidate))return blocked('RECORD_SCOPE_INVALID');
-    const pr=await client.getPullRequest(repository,candidate);
-    if(pr?.number!==candidate||pr.merged!==true||pr.merge_commit_sha!==revision||
-      pr.base?.ref!==branch||pr.base?.repo?.full_name!==repository||pr.head?.repo?.full_name!==repository||
-      !sha.test(pr.head?.sha??''))return blocked('MERGE_SCOPE_INVALID');
+    const scopeFailures=p=>[
+      ['PR_NUMBER',p?.number===candidate],
+      ['MERGED',p?.merged===true],
+      ['MERGE_SHA',p?.merge_commit_sha===revision],
+      ['BASE_BRANCH',p?.base?.ref===branch],
+      ['BASE_REPOSITORY',p?.base?.repo?.full_name===repository],
+      ['HEAD_REPOSITORY',p?.head?.repo?.full_name===repository],
+      ['HEAD_SHA',sha.test(p?.head?.sha??'')]
+    ].filter(([,ok])=>!ok).map(([name])=>name);
+    let pr=await client.getPullRequest(repository,candidate);
+    const restFailures=scopeFailures(pr);
+    // Missing/incorrect REST representation never authorizes a write.
+    // A separate authoritative GraphQL response must establish every
+    // identity field and maintainer identity independently.
+    if(restFailures.length){
+      if(typeof client.getPullRequestMergeEvidence!=='function')return {...blocked('MERGE_SCOPE_INVALID'),restFailures};
+      try{
+        const other=await client.getPullRequestMergeEvidence(repository,candidate);
+        const graphqlFailures=scopeFailures(other);
+        if(graphqlFailures.length)return {...blocked('MERGE_SCOPE_INVALID'),restFailures,graphqlFailures};
+        pr=other;
+      }catch{return {...blocked('MERGE_EVIDENCE_UNAVAILABLE'),restFailures};}
+    }
     const file=await client.getMergedReconciliationRecord(repository,revision,pr.number);
     if(file===null)return skipped('NO_RECONCILIATION_RECORD');
     if(pr.merged_by?.type!=='User'||!policy.reviewerIds.includes(pr.merged_by.id))return blocked('UNAUTHORIZED_MERGE');
