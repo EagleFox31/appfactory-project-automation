@@ -8,5 +8,5 @@ const client=createGitHubRestClient({token,fetchImpl:(url,options)=>fetch(url,{.
 const result=await reconcileMergedIssue({client,repository,runId,policy,apply:true});
 console.log(JSON.stringify(result));
 if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Merge-driven issue reconciliation\n\n```json\n'+JSON.stringify(result,null,2)+'\n```\n');
-if(['closed','checklist-updated'].includes(result.decision)&&process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,'issue_number='+result.issue+'\n');
+if(['closed','checklist-updated','project-resync'].includes(result.decision)&&process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,'issue_number='+result.issue+'\n');
 if(['blocked','write-unconfirmed'].includes(result.decision))process.exitCode=1;

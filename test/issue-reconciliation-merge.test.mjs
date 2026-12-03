@@ -13,7 +13,7 @@ function fixture(partial=false){
  const client={getRepository:async()=>({full_name:repository,default_branch:'main'}),getBranch:async()=>({commit:{sha:revision}}),getWorkflowRun:async()=>run,getCommit:async()=>({sha:revision,files:[{filename:'.appfactory/reconciliation/pr-6.json',status:'added'}]}),listCommitPullRequests:async()=>{throw Error('association listing must not be called');},getPullRequest:async()=>pr,getIssue:async()=>({...issue}),getMergedReconciliationRecord:async()=>{const bytes=Buffer.from(JSON.stringify(record));return {type:'file',path:'.appfactory/reconciliation/pr-6.json',encoding:'base64',size:bytes.length,content:bytes.toString('base64')};},updateReconciledIssue:async(_,n,p)=>{assert.equal(n,5);writes.push(p);issue.body=p.body;if(p.close){issue.state='closed';issue.state_reason='completed';}}};
  return {args:{client,repository,runId:7,policy,apply:true},issue,record,pr,run,writes};
 }
-test('exact trusted merged PR and successful main CI closes implementation-only issue',async()=>{const f=fixture();assert.equal((await reconcileMergedIssue(f.args)).decision,'closed');assert.equal(f.issue.state,'closed');assert.match(f.issue.body,/\[x\]/);assert.equal(f.writes.length,1);assert.equal((await reconcileMergedIssue(f.args)).decision,'skipped');assert.equal(f.writes.length,1);});
+test('exact trusted merged PR and successful main CI closes implementation-only issue',async()=>{const f=fixture();assert.equal((await reconcileMergedIssue(f.args)).decision,'closed');assert.equal(f.issue.state,'closed');assert.match(f.issue.body,/\[x\]/);assert.equal(f.writes.length,1);assert.equal((await reconcileMergedIssue(f.args)).decision,'project-resync');assert.equal(f.writes.length,1);});
 test('partial merge checks only approved criterion and leaves issue open',async()=>{const f=fixture(true);assert.equal((await reconcileMergedIssue(f.args)).decision,'checklist-updated');assert.match(f.issue.body,/\[ \] Remaining/);assert.equal(f.issue.state,'open');});
 test('ordinary merge with no record safely skips',async()=>{const f=fixture();f.args.client.getCommit=async()=>({sha:revision,files:[]});f.pr.merged_by.id=99;assert.equal((await reconcileMergedIssue(f.args)).decision,'skipped');assert.equal(f.writes.length,0);});
 test('wrong maintainer, failed CI, stale issue, changed main, unmarked task or missing opt-in never writes',async()=>{for(const mutate of [f=>f.pr.merged_by.id=99,f=>f.run.conclusion='failure',f=>f.issue.body+=' changed',f=>f.args.client.getBranch=async()=>({commit:{sha:head}}),f=>{f.issue.body+='\n- [ ] Other';f.record.issueBodySha256=issueBodyDigest(f.issue.body);},f=>{f.issue.body=f.issue.body.replace('<!-- appfactory-reconciliation: implementation -->\n','');f.record.issueBodySha256=issueBodyDigest(f.issue.body);},f=>f.args.policy.mergeDrivenImplementation=false]){const f=fixture();mutate(f);assert.ok(['blocked','skipped'].includes((await reconcileMergedIssue(f.args)).decision));assert.equal(f.writes.length,0);}});
@@ -79,4 +79,26 @@ test('a mismatching or unavailable readback after write cannot signal completion
 test('partial write can recover the exact body while preserving open state',async()=>{
  const f=fixture(true),write=f.args.client.updateReconciledIssue;f.args.client.updateReconciledIssue=async(...a)=>{await write(...a);throw Object.assign(Error('server error'),{status:502});};
  const result=await reconcileMergedIssue(f.args);assert.equal(result.decision,'checklist-updated');assert.equal(result.recoveredByReadback,true);assert.equal(f.issue.state,'open');assert.equal(f.writes.length,1);
+});
+
+test('runner restart re-emits the completed issue without PATCH even after main advances',async()=>{
+ const f=fixture();assert.equal((await reconcileMergedIssue(f.args)).decision,'closed');
+ f.args.client.getBranch=async()=>({commit:{sha:head}});
+ const result=await reconcileMergedIssue(f.args);
+ assert.equal(result.decision,'project-resync');assert.equal(result.issue,5);assert.equal(result.reason,'ALREADY_COMPLETED');assert.equal(f.writes.length,1);
+});
+test('dry run never emits a mutation or a live recovery signal',async()=>{
+ const f=fixture();f.issue.state='closed';f.issue.state_reason='completed';f.args.apply=false;
+ assert.equal((await reconcileMergedIssue(f.args)).decision,'planned-project-resync');assert.equal(f.writes.length,0);
+});
+test('not-planned, partial, unmarked or unauthorized closure cannot trigger recovery',async()=>{
+ for(const change of [f=>f.issue.state_reason='not_planned',f=>{f.record.scope='partial';f.record.closeIssue=false;},f=>f.issue.body='no marker',f=>f.pr.merged_by.id=99,f=>f.record.criteria=['C1','C1'],f=>f.record.issueBodySha256='invalid']){
+  const f=fixture();f.issue.state='closed';f.issue.state_reason='completed';change(f);
+  const result=await reconcileMergedIssue(f.args);assert.ok(['blocked','skipped'].includes(result.decision));assert.equal(f.writes.length,0);
+ }
+});
+test('reopened issue with an advanced main cannot be closed by historical delivery',async()=>{
+ const f=fixture();await reconcileMergedIssue(f.args);
+ f.issue.state='open';f.args.client.getBranch=async()=>({commit:{sha:head}});
+ assert.equal((await reconcileMergedIssue(f.args)).reason,'MAIN_ADVANCED');assert.equal(f.writes.length,1);
 });
