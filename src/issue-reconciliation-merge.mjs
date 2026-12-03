@@ -58,7 +58,6 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     const file=await client.getMergedReconciliationRecord(repository,revision,pr.number);
     if(file===null)return skipped('NO_RECONCILIATION_RECORD');
     if(pr.merged_by?.type!=='User'||!policy.reviewerIds.includes(pr.merged_by.id))return blocked('UNAUTHORIZED_MERGE');
-    if((await client.getBranch(repository,branch))?.commit?.sha!==revision)return blocked('MAIN_ADVANCED');
     const path='.appfactory/reconciliation/pr-'+pr.number+'.json';
     if(file?.type!=='file'||file.path!==path||file.encoding!=='base64'||typeof file.content!=='string'||file.content.length>100000||!id(file.size)||file.size>65536)return blocked('RECORD_INVALID');
     const bytes=Buffer.from(file.content,'base64');
@@ -74,8 +73,18 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
       !source.criteria.every(c=>typeof c==='string'))return blocked('RECORD_INVALID');
     const issue=await client.getIssue(repository,source.issue);
     if(issue?.number!==source.issue||issue.pull_request||typeof issue.body!=='string'||Buffer.byteLength(issue.body,'utf8')>65536)return blocked('ISSUE_INVALID');
-    if(issue.state==='closed')return skipped('ALREADY_CLOSED');
-    if(issue.state!=='open'||!issue.body.split(/\r?\n/).includes('<!-- appfactory-reconciliation: implementation -->'))return blocked('ISSUE_NOT_OPTED_IN');
+    const optedIn=issue.body.split(/\r?\n/).includes('<!-- appfactory-reconciliation: implementation -->');
+    if(issue.state==='closed'){
+      // Recovery is a Project convergence signal, not proof that this run
+      // closed the issue. Trust the current completed state, never replay PATCH.
+      // The existing Project sync independently re-reads current issue state.
+      if(!source.closeIssue||source.scope!=='full'||issue.state_reason!=='completed'||!optedIn)return skipped('ALREADY_CLOSED');
+      if(!/^[a-f0-9]{64}$/.test(source.issueBodySha256??'')||typeof source.issueUpdatedAt!=='string'||!source.issueUpdatedAt||
+        !source.criteria.every(c=>/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(c))||new Set(source.criteria).size!==source.criteria.length)return blocked('RECORD_INVALID');
+      return apply?{decision:'project-resync',issue:issue.number,pr:pr.number,runId,revision,reason:'ALREADY_COMPLETED'}:{decision:'planned-project-resync',issue:issue.number,pr:pr.number,runId,revision};
+    }
+    if(issue.state!=='open'||!optedIn)return blocked('ISSUE_NOT_OPTED_IN');
+    if((await client.getBranch(repository,branch))?.commit?.sha!==revision)return blocked('MAIN_ADVANCED');
     const record={...source,revision,criteria:source.criteria.map(id=>({id,status:'passed',evidence:kinds}))};
     const recordDigest=hash(bytes);
     // A trusted maintainer's actual merge approves the exact immutable record
