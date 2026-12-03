@@ -22,22 +22,18 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     const branch=meta.default_branch, run=await client.getWorkflowRun(repository,runId);
     if(!matchesRun(run,repository,branch,policy.ciWorkflow,runId))return skipped('NOT_SUCCESSFUL_MAIN_CI');
     const revision=run.head_sha;
-    const prs=await client.listCommitPullRequests(repository,revision);
-    if(!Array.isArray(prs)||prs.length>=100)return blocked('PR_LOOKUP_INCOMPLETE');
-    const exact=p=>p.merge_commit_sha===revision&&p.base?.ref===branch&&p.base?.repo?.full_name===repository;
-    let matches=prs.filter(exact);
-    // Association summaries can be incomplete immediately after a merge.
-    // Recover only via a bounded same-repository closed-PR listing; never
-    // use textual references or relax the exact merge SHA check.
-    if(matches.length===0){
-      const recent=await client.listRecentClosedPullRequests(repository,branch);
-      if(!Array.isArray(recent)||recent.length>50)return blocked('PR_LOOKUP_INCOMPLETE');
-      matches=recent.filter(exact);
-    }
-    if(matches.length===0)return skipped('NO_EXACT_MERGED_PR');
-    if(matches.length!==1||!id(matches[0].number))return blocked('AMBIGUOUS_MERGE');
-    const pr=await client.getPullRequest(repository,matches[0].number);
-    if(pr?.number!==matches[0].number||pr.merged!==true||pr.merge_commit_sha!==revision||
+    // Discover the candidate from the actual immutable commit diff, not an
+    // eventually consistent PR association index. The filename is only a
+    // locator; the full PR record is independently verified below.
+    const commit=await client.getCommit(repository,revision);
+    if(commit?.sha!==revision||!Array.isArray(commit.files)||commit.files.length>=300)return blocked('COMMIT_DIFF_INCOMPLETE');
+    const records=commit.files.filter(f=>typeof f?.filename==='string'&&/^\.appfactory\/reconciliation\/pr-[1-9]\d*\.json$/.test(f.filename)&&f.status!=='removed');
+    if(records.length===0)return skipped('NO_RECONCILIATION_RECORD');
+    if(records.length!==1||records[0].status!=='added')return blocked('AMBIGUOUS_OR_REUSED_RECORD');
+    const candidate=Number(records[0].filename.match(/pr-(\d+)\.json$/)[1]);
+    if(!id(candidate))return blocked('RECORD_SCOPE_INVALID');
+    const pr=await client.getPullRequest(repository,candidate);
+    if(pr?.number!==candidate||pr.merged!==true||pr.merge_commit_sha!==revision||
       pr.base?.ref!==branch||pr.base?.repo?.full_name!==repository||pr.head?.repo?.full_name!==repository||
       !sha.test(pr.head?.sha??''))return blocked('MERGE_SCOPE_INVALID');
     const file=await client.getMergedReconciliationRecord(repository,revision,pr.number);
