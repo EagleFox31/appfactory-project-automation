@@ -142,6 +142,21 @@ export function createGitHubRestClient({
       });
     },
 
+    listCommitPullRequests(repositoryFullName, revision) {
+      if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw Error('Invalid commit revision.');
+      return request('GET', repositoryPath(repositoryFullName) + '/commits/' + revision + '/pulls', {query:{per_page:100}});
+    },
+
+    async getMergedReconciliationRecord(repositoryFullName, revision, pr) {
+      if (!/^[a-f0-9]{40}$/.test(revision ?? '') || !Number.isSafeInteger(pr) || pr<1) throw Error('Invalid merge record scope.');
+      try {
+        return await request('GET', repositoryPath(repositoryFullName) + '/contents/.appfactory/reconciliation/pr-' + pr + '.json', {query:{ref:revision}});
+      } catch(error) {
+        if(error instanceof GitHubRestError && error.status===404)return null;
+        throw error;
+      }
+    },
+
     getReconciliationRecord(repositoryFullName, revision) {
       if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw new Error('Immutable approval revision required.');
       return request('GET', repositoryPath(repositoryFullName) + '/contents/.appfactory/issue-reconciliation.json', {query:{ref:revision}});
