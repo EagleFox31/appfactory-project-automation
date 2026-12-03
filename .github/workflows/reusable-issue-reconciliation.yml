@@ -1,0 +1,43 @@
+name: Reusable issue reconciliation
+
+on:
+  workflow_call:
+    inputs:
+      appfactory_ref:
+        description: Immutable AppFactory runtime revision matching the called workflow.
+        required: true
+        type: string
+      runs_on:
+        description: JSON runner selector.
+        required: false
+        type: string
+        default: '"ubuntu-latest"'
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  report:
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Read-only issue evidence report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .appfactory/src/issue-reconciliation-report.mjs
