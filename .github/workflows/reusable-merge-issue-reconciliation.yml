@@ -19,6 +19,7 @@ jobs:
     concurrency:
       group: issue-reconciliation-apply-${{ github.repository }}
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       issues: write
