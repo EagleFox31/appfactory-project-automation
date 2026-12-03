@@ -1,0 +1,47 @@
+name: Reusable merge-driven issue reconciliation
+on:
+  workflow_call:
+    inputs:
+      appfactory_ref:
+        type: string
+        required: true
+      ci_run:
+        type: number
+        required: true
+    outputs:
+      issue_number:
+        value: ${{ jobs.reconcile.outputs.issue_number }}
+permissions: {}
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: issue-reconciliation-apply-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: read
+    outputs:
+      issue_number: ${{ steps.apply.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory-runtime
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - id: apply
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RECONCILIATION_CI_RUN: ${{ inputs.ci_run }}
+        run: node .appfactory-runtime/src/issue-reconciliation-merge-cli.mjs
