@@ -168,6 +168,15 @@ export function pullRequestTargetStatus({ action, merged, draft }, transitions =
   return undefined;
 }
 
+// The live Issue state is authoritative. A merged PR alone cannot mark
+// an open issue Done; a closed issue must never be moved back into Review.
+export function linkedIssueTargetStatus(issueState, event, transitions={}) {
+  if(issueState==='CLOSED') return transitions.issueClosed;
+  if(issueState!=='OPEN') return undefined;
+  if(event.action==='closed' && event.merged) return transitions.issueOpened;
+  return pullRequestTargetStatus(event,transitions);
+}
+
 export function isBootstrapEnabled(config) {
   return config?.project?.bootstrap === true;
 }
