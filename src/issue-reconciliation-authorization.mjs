@@ -26,8 +26,8 @@ export async function authorizeChecklistPlan({client, record, observation, polic
       !policy.reviewerIds.every(positive) || new Set(policy.reviewerIds).size !== policy.reviewerIds.length ||
       !positive(approvalPr) || !hash.test(observation?.recordDigest ?? '')) return blocked('POLICY_OR_SCOPE_INVALID');
   const plan = planChecklistReconciliation(record, observation);
-  if (plan.decision === 'no-change') return {decision:'no-change'};
-  if (plan.decision !== 'eligible-for-review') return blocked('CHECKLIST_PLAN_BLOCKED');
+  if (plan.decision === 'no-change' && record.closeIssue !== true) return {decision:'no-change'};
+  if (!['eligible-for-review','no-change'].includes(plan.decision)) return blocked('CHECKLIST_PLAN_BLOCKED');
   const repository = record.repository;
   try {
     const meta = await client.getRepository(repository);
@@ -70,8 +70,7 @@ export async function authorizeChecklistPlan({client, record, observation, polic
         endPr.head?.sha!==approvalHead || endPr.head?.repo?.full_name!==repository ||
         endPr.base?.repo?.full_name!==repository || endPr.base?.ref!==meta.default_branch ||
         endPr.user?.id!==pr.user.id) return blocked('STALE_APPROVAL_OR_ISSUE');
-    // Deliberately no writer: a read/recheck does not provide an atomic
-    // compare-and-swap against concurrent edits or review dismissal.
+    // Authorization only. The separate apply runtime performs a final recheck and write; GitHub has no atomic compare-and-swap for issue edits.
     return {decision:'authorized-plan-only',approvalDigest,reviewId:accepted.id,
       reviewerId:accepted.user.id,approvalPr,approvalHead,
       repository,issue:record.issue,revision:record.revision,
