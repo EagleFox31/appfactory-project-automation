@@ -134,6 +134,19 @@ export function createGitHubRestClient({
       return request('GET', repositoryPath(repositoryFullName) + '/issues/' + number);
     },
 
+    // Deliberate, bounded issue update. Call only after the acceptance gate.
+    updateReconciledIssue(repositoryFullName, number, {body, close = false}) {
+      if (!Number.isSafeInteger(number) || number < 1 || typeof body !== 'string' || !body || Buffer.byteLength(body,'utf8') > 65536 || typeof close !== 'boolean') throw new Error('Invalid reconciliation update.');
+      return request('PATCH', repositoryPath(repositoryFullName) + '/issues/' + number, {
+        body: {body, ...(close ? {state:'closed',state_reason:'completed'} : {})}
+      });
+    },
+
+    getReconciliationRecord(repositoryFullName, revision) {
+      if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw new Error('Immutable approval revision required.');
+      return request('GET', repositoryPath(repositoryFullName) + '/contents/.appfactory/issue-reconciliation.json', {query:{ref:revision}});
+    },
+
     getPullRequest(repositoryFullName, number) {
       if (!Number.isSafeInteger(number) || number < 1) throw new Error('PR number required.');
       return request('GET', repositoryPath(repositoryFullName) + '/pulls/' + number);
