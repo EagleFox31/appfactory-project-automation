@@ -23,3 +23,22 @@ This does not guarantee exactly-once semantics or recovery after a runner is kil
 On rerun, an exact trusted full-close delivery whose issue currently is completed and still opted in returns `project-resync` with its issue number. This is a convergence signal, not a claim that the original write succeeded or that the checklist was written by this runner. It performs no issue PATCH and can recover even if main advanced. All historical PR, CI, immutable record and maintainer checks still apply; malformed records, partial deliveries, not-planned closures and missing opt-in never produce recovery. New issue mutations still require current main and exact original issue snapshot. The existing downstream Project sync re-reads issue state before applying fields.
 
 GitHub reruns retain the original SHA and reusable workflow pin; retry failed jobs or the full workflow using the already deployed revision. An older run pinned before this capability cannot acquire the new code by rerun; use existing explicit issue-number Project resync in that case. No polling, new workflow, durable queue or background retry is introduced here. The scope is safe resumption when a rerun actually occurs, not guaranteed unattended recovery. References: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs ; https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow ; https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/ .
+
+## Operational runbook — final rollout (2026-12-03)
+
+The first rollout qualified automatic checklist and completed-state closure on SEO Monitor issue #71 (workflow run 47153304654), then replay of the completed-state Project convergence path without an issue write (run 47162363241). The second observation did not simulate a killed runner. Existing consumers use the same pinned runtime; routine merges without an immutable reconciliation record must skip.
+
+### Delayed delivery and advanced main
+
+Keep MAIN_ADVANCED fail-closed for any new issue mutation. A successful CI for an older commit, or even proof of ancestry, does not prove that a later commit has preserved the implementation or its acceptance criteria. GitHub reruns use the original SHA/ref (https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). Do not use a rerun or a green unrelated CI as authorization to close on stale evidence.
+
+1. Inspect the failed workflow's JSON summary. For MAIN_ADVANCED, leave the issue open. Check current default-branch SHA, actual implementation and acceptance criteria, including potential reverts or incompatible changes. Use current CI and relevant targeted tests.
+2. If the implementation remains valid, prepare a reviewed reconciliation-only delivery PR from current main. Reference the existing issue with Refs #N, obtain its current body and updated_at, recompute SHA-256 from the exact body, and create a new immutable PR-specific record using the existing schema. Do not modify/reuse the previous record; do not reopen an already completed issue merely to rerun closure.
+3. Only an authorized maintainer's merge and successful exact main CI may authorize the new record. Inspect both writer result and downstream Project job. If main advances again, stop rather than force the write. If the original implementation was reverted, correct the implementation first.
+4. If the issue is already completed and opted in, a qualified project-resync can reconcile live Project state without modifying the issue. For historical runs using old pins, use the existing explicit issue-number sync instead.
+
+### Operational exit criteria and limitations
+
+A PR merge, green CI, and Project status are distinct observations. A consumer is promoted only after CI and post-merge workflow checks. A successful no-record run establishes wiring, not end-to-end closure of a new issue in that repository. Maintain implementation-only scope; deployment and operational acceptance remain separate. The native queue is bounded, does not guarantee eventual delivery, and the final read/PATCH race is not atomic. Do not report exactly-once semantics or autonomous recovery. A failed or evicted event is a visible exception requiring the reviewed recovery above, not a reason for blind writes or scheduled retries.
+
+No additional infrastructure or scheduled job is required. This procedure closes the rollout scope while retaining documented residual risks.
