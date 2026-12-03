@@ -31,3 +31,66 @@ export function formatIssueEvidence(findings, { incomplete = false } = {}) {
   if (!findings.length) lines.push('| — | No matching evidence in this scan | — |');
   return lines.join('\n') + '\n';
 }
+
+// Collect repository evidence using an injected read-only GraphQL client.
+// Bounds are explicit; an incomplete scan is never treated as a clean backlog.
+export async function collectIssueEvidence(graphql, repository, knownIssues) {
+  const [owner, name, ...extra] = repository.split('/');
+  if (!owner || !name || extra.length) throw new Error('Invalid repository.');
+  const issues = knownIssues ? [...knownIssues] : [];
+  let incomplete = false;
+  if (!knownIssues) {
+    let after = null;
+    for (let page = 0; page < 20; page++) {
+      const result = await graphql(`query OpenIssueEvidence($owner: String!, $name: String!, $after: String) {
+        repository(owner: $owner, name: $name) {
+          issues(first: 100, after: $after, states: OPEN) {
+            nodes { number state body }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }`, {owner, name, after});
+      const c = result.repository?.issues;
+      if (!c || !Array.isArray(c.nodes) || !c.pageInfo) throw new Error('Open issue evidence unavailable.');
+      issues.push(...c.nodes);
+      if (!c.pageInfo.hasNextPage) break;
+      if (page === 19) { incomplete = true; break; }
+      if (!c.pageInfo.endCursor || c.pageInfo.endCursor === after) throw new Error('Issue pagination did not advance.');
+      after = c.pageInfo.endCursor;
+    }
+  }
+  const pulls = [];
+  let after = null;
+  let defaultBranch;
+  for (let page = 0; page < 20; page++) {
+    const result = await graphql(`query MergedEvidence($owner: String!, $name: String!, $after: String) {
+      repository(owner: $owner, name: $name) {
+        defaultBranchRef { name }
+        pullRequests(first: 25, after: $after, states: MERGED, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          nodes {
+            number state baseRefName title body
+            closingIssuesReferences(first: 50) {
+              nodes { number repository { nameWithOwner } }
+              pageInfo { hasNextPage }
+            }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }`, {owner, name, after});
+    const r = result.repository;
+    const c = r?.pullRequests;
+    if (!r?.defaultBranchRef?.name || !c || !Array.isArray(c.nodes) || !c.pageInfo) throw new Error('Merged PR evidence unavailable.');
+    if (defaultBranch && defaultBranch !== r.defaultBranchRef.name) throw new Error('Default branch changed during scan.');
+    defaultBranch = r.defaultBranchRef.name;
+    for (const pr of c.nodes) {
+      incomplete ||= Boolean(pr.closingIssuesReferences?.pageInfo?.hasNextPage);
+      pulls.push({...pr, defaultBranch});
+    }
+    if (!c.pageInfo.hasNextPage) break;
+    if (page === 19) { incomplete = true; break; }
+    if (!c.pageInfo.endCursor || c.pageInfo.endCursor === after) throw new Error('Merged PR pagination did not advance.');
+    after = c.pageInfo.endCursor;
+  }
+  return { findings: reconcileIssueEvidence(issues, pulls, repository), incomplete, issueCount: issues.length, pullCount: pulls.length };
+}
