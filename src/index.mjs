@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { reconcileIssueEvidence, formatIssueEvidence } from './issue-reconciliation.mjs';
 import { readActionInput } from './action-inputs.mjs';
 import { resolveProjectToken } from './project-auth.mjs';
 import { addProjectItemWithReconciliation } from './github/project-item-reconciliation.mjs';
@@ -650,6 +651,48 @@ async function closingIssuesForPullRequest(pullRequestId) {
     .filter((issue) => issue.repository?.nameWithOwner === repositoryFullName);
 }
 
+// Reuse the existing trusted Project credential and manual full reconciliation.
+async function reportOpenIssueEvidence(issues) {
+  const query = `
+    query MergedEvidence($owner: String!, $name: String!, $after: String) {
+      repository(owner: $owner, name: $name) {
+        defaultBranchRef { name }
+        pullRequests(first: 25, after: $after, states: MERGED, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          nodes {
+            number state baseRefName title body
+            closingIssuesReferences(first: 50) {
+              nodes { number repository { nameWithOwner } }
+              pageInfo { hasNextPage }
+            }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }
+  `;
+  const pulls = [];
+  let after = null;
+  let incomplete = false;
+  for (let page = 0; page < 20; page++) {
+    const data = await graphql(query, {owner: repositoryOwner, name: repositoryName, after});
+    const repository = data.repository;
+    if (!repository?.defaultBranchRef?.name || !repository.pullRequests) throw new Error('Merged PR evidence unavailable.');
+    const connection = repository.pullRequests;
+    for (const pr of connection.nodes) {
+      incomplete ||= Boolean(pr.closingIssuesReferences?.pageInfo?.hasNextPage);
+      pulls.push({...pr, defaultBranch: repository.defaultBranchRef.name});
+    }
+    if (!connection.pageInfo.hasNextPage) break;
+    if (page === 19) { incomplete = true; break; }
+    const cursor = connection.pageInfo.endCursor;
+    if (!cursor || cursor === after) throw new Error('Merged PR pagination did not advance.');
+    after = cursor;
+  }
+  const report = formatIssueEvidence(reconcileIssueEvidence(issues, pulls, repositoryFullName), { incomplete });
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
+  console.log(report);
+}
+
 async function importOpenIssues(project, issues) {
   if (!issues.length) {
     console.log('No open Issues to import into the Project backlog.');
@@ -669,6 +712,16 @@ async function importOpenIssues(project, issues) {
 async function bootstrapProject(project, repository, { freshProject = false } = {}) {
   const shouldImport = config.project.importOpenIssues !== false;
   const issues = shouldImport ? await loadOpenIssues() : [];
+  if (eventName === 'workflow_dispatch' && !manualIssueNumber) {
+    try {
+      await reportOpenIssueEvidence(shouldImport ? issues : await loadOpenIssues());
+    } catch {
+      // A read-only report must not interrupt canonical Project synchronization.
+      const warning = 'Issue reconciliation unavailable; no closure or completeness inferred.';
+      console.warn(warning);
+      if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, warning + '\n');
+    }
+  }
 
   await ensureRepositoryLinked(project, repository);
   await ensureProjectSchema(project, issues, { freshProject });
