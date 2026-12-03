@@ -124,6 +124,37 @@ export function createGitHubRestClient({
       return request('GET', repositoryPath(repositoryFullName));
     },
 
+    getBranch(repositoryFullName, branchName) {
+      if (typeof branchName !== 'string' || !branchName.trim()) throw new Error('Branch name required.');
+      return request('GET', repositoryPath(repositoryFullName) + '/branches/' + encodeURIComponent(branchName));
+    },
+
+    getIssue(repositoryFullName, number) {
+      if (!Number.isSafeInteger(number) || number < 1) throw new Error('Issue number required.');
+      return request('GET', repositoryPath(repositoryFullName) + '/issues/' + number);
+    },
+
+    getPullRequest(repositoryFullName, number) {
+      if (!Number.isSafeInteger(number) || number < 1) throw new Error('PR number required.');
+      return request('GET', repositoryPath(repositoryFullName) + '/pulls/' + number);
+    },
+
+    getWorkflowRun(repositoryFullName, id) {
+      if (!Number.isSafeInteger(id) || id < 1) throw new Error('Workflow run ID required.');
+      return request('GET', repositoryPath(repositoryFullName) + '/actions/runs/' + id);
+    },
+
+    getDeployment(repositoryFullName, id) {
+      if (!Number.isSafeInteger(id) || id < 1) throw new Error('Deployment ID required.');
+      return request('GET', repositoryPath(repositoryFullName) + '/deployments/' + id);
+    },
+
+    listLatestDeploymentStatuses(repositoryFullName, id) {
+      if (!Number.isSafeInteger(id) || id < 1) throw new Error('Deployment ID required.');
+      return request('GET', repositoryPath(repositoryFullName) + '/deployments/' + id + '/statuses', { query: { per_page: 1 } });
+    },
+
+
     async getBranchProtection(repositoryFullName, branchName) {
       try {
         return await request('GET', branchProtectionPath(repositoryFullName, branchName));
