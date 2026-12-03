@@ -1,0 +1,39 @@
+name: Reusable roadmap refresh
+on:
+  workflow_call:
+
+permissions:
+  id-token: write
+
+jobs:
+  refresh:
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Refresh authorized project roadmap
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No checkout, caller input, shared secret, or token export.
+          # Credentials are short-lived and scoped to the dedicated audience.
+          for attempt in 1 2 3; do
+            token="$(curl --silent --show-error --fail --max-time 15 \
+              -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=appfactory-roadmap-refresh" | jq -er '.value | select(type == "string" and length > 0)')"
+            echo "::add-mask::$token"
+            # No response body in logs. Redirects deliberately not followed.
+            status="$(curl --silent --show-error --max-time 80 --output /dev/null \
+              --write-out '%{http_code}' --request POST \
+              -H "Authorization: Bearer $token" \
+              'https://trigenys-studio-api.lawrynnjennifer.workers.dev/internal/roadmaps/refresh')" || status=000
+            unset token
+            case "$status" in
+              200) echo "Roadmap refresh accepted (HTTP 200)."; exit 0 ;;
+              409|503|000) echo "Transient refresh failure (HTTP $status), attempt $attempt." ;;
+              *) echo "::error::Roadmap refresh denied or invalid (HTTP $status)."; exit 1 ;;
+            esac
+            if [[ "$attempt" != 3 ]]; then sleep "$((attempt * 3))"; fi
+          done
+          echo "::error::Roadmap refresh failed; hourly reconciliation remains available."
+          exit 1
