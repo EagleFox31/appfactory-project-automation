@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import {createGitHubRestClient} from './github/rest-client.mjs';
+import {enrichReconciliationCandidates,formatReconciliationDryRun} from './issue-reconciliation-dry-run.mjs';
 import { collectIssueEvidence, formatIssueEvidence } from './issue-reconciliation.mjs';
 
 const repository = process.env.GITHUB_REPOSITORY;
@@ -18,7 +20,9 @@ async function graphql(query, variables) {
 }
 try {
   const result = await collectIssueEvidence(graphql, repository);
-  const report = formatIssueEvidence(result.findings, result) + '\nScanned ' + result.issueCount + ' open issues and ' + result.pullCount + ' merged PRs.\n';
+  const client=createGitHubRestClient({token,fetchImpl:(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(10000)})});
+  const enrichment=await enrichReconciliationCandidates(client,repository,result);
+  const report = formatIssueEvidence(result.findings, result) + '\nScanned ' + result.issueCount + ' open issues and ' + result.pullCount + ' merged PRs.\n\n' + formatReconciliationDryRun(enrichment);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
   console.log(report);
 } catch {
