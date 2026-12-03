@@ -30,9 +30,11 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     const pr=await client.getPullRequest(repository,matches[0].number);
     if(pr?.number!==matches[0].number||pr.merged!==true||pr.merge_commit_sha!==revision||
       pr.base?.ref!==branch||pr.base?.repo?.full_name!==repository||pr.head?.repo?.full_name!==repository||
-      pr.merged_by?.type!=='User'||!policy.reviewerIds.includes(pr.merged_by.id))return blocked('UNAUTHORIZED_MERGE');
+      !sha.test(pr.head?.sha??''))return blocked('MERGE_SCOPE_INVALID');
     const file=await client.getMergedReconciliationRecord(repository,revision,pr.number);
     if(file===null)return skipped('NO_RECONCILIATION_RECORD');
+    if(pr.merged_by?.type!=='User'||!policy.reviewerIds.includes(pr.merged_by.id))return blocked('UNAUTHORIZED_MERGE');
+    if((await client.getBranch(repository,branch))?.commit?.sha!==revision)return blocked('MAIN_ADVANCED');
     const path='.appfactory/reconciliation/pr-'+pr.number+'.json';
     if(file?.type!=='file'||file.path!==path||file.encoding!=='base64'||typeof file.content!=='string'||file.content.length>100000||!id(file.size)||file.size>65536)return blocked('RECORD_INVALID');
     const bytes=Buffer.from(file.content,'base64');
@@ -62,6 +64,7 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     if(source.closeIssue&&/\[ \]/.test(plan.proposedBody))return blocked('UNCHECKED_TASKS_REMAIN');
     if(!apply)return {decision:'planned',issue:source.issue,pr:pr.number,changes:plan.changes,close:source.closeIssue};
     if(plan.decision==='no-change'&&!source.closeIssue)return skipped('NO_CHANGE');
+    if((await client.getBranch(repository,branch))?.commit?.sha!==revision)return blocked('MAIN_ADVANCED');
     const current=await client.getIssue(repository,issue.number);
     if(current?.state!=='open'||current.number!==issue.number||current.updated_at!==plan.expectedUpdatedAt||issueBodyDigest(current.body)!==plan.expectedBodySha256)return blocked('STALE_ISSUE');
     writeStarted=true;
