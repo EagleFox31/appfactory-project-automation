@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+import {createGitHubRestClient} from './github/rest-client.mjs';
+import {reconcileMergedIssue} from './issue-reconciliation-merge.mjs';
+const repository=process.env.GITHUB_REPOSITORY,token=process.env.GITHUB_TOKEN,runId=Number(process.env.RECONCILIATION_CI_RUN);
+if(!repository||!token||!Number.isSafeInteger(runId)||runId<1)throw Error('Invalid invocation');
+const policy=JSON.parse(fs.readFileSync('.github/issue-reconciliation-policy.json','utf8'));
+const client=createGitHubRestClient({token,fetchImpl:(url,options)=>fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(10000)})});
+const result=await reconcileMergedIssue({client,repository,runId,policy,apply:true});
+console.log(JSON.stringify(result));
+if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Merge-driven issue reconciliation\n\n```json\n'+JSON.stringify(result,null,2)+'\n```\n');
+if(['closed','checklist-updated'].includes(result.decision)&&process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,'issue_number='+result.issue+'\n');
+if(['blocked','write-unconfirmed'].includes(result.decision))process.exitCode=1;
