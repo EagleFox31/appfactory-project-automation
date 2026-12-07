@@ -35,11 +35,13 @@ Current modules:
 
 - `src/governance/policy.mjs` — consumer config validation and canonical policy;
 - `src/governance/ruleset.mjs` — policy-to-GitHub projection, canonical comparison and ownership lookup;
+- `src/governance/discovery.mjs` — read-only brownfield discovery, including the advisory `.gitattributes` observation;
+- `src/governance/line-endings.mjs` — pure `.gitattributes` line-ending rule and advisory finding evaluation;
 - `src/governance/plan.mjs` — read-only discovery, create/update/no-op planning and human-readable diff output;
 - `src/governance/reconcile.mjs` — application of an already calculated plan against an injected client;
 - `src/governance/preflight.mjs` — dedicated credential validation, repository visibility and effective admin-capability checks;
 - `src/governance/execution.mjs` — safe `off`, `plan` and `apply` runtime orchestration;
-- `src/github/rest-client.mjs` — paginated GitHub Rulesets REST transport.
+- `src/github/rest-client.mjs` — paginated GitHub Rulesets REST transport and read-only repository contents reads.
 
 The transport pins GitHub REST API version `2026-03-10`, injects authentication and `fetch`, paginates repository rulesets, and returns actionable HTTP errors without including token material.
 
@@ -193,6 +195,28 @@ Check contexts are case-sensitive operational identifiers. If a workflow job is 
 
 V1 deliberately requires explicit configuration instead of automatic discovery. This keeps the engine independent of CI provider, workflow language and repository stack while leaving assisted discovery as a future enhancement.
 
+### Line-ending advisory check
+
+`plan` and `apply` also report whether the repository declares an LF line-ending policy. The check is **advisory and read-only**: it is a finding in the plan output, never a change, and AppFactory never creates or edits `.gitattributes`.
+
+```json
+{
+  "repository": {
+    "governance": {
+      "enabled": true,
+      "preset": "solo",
+      "lineEndings": { "mode": "advisory" }
+    }
+  }
+}
+```
+
+- `lineEndings.mode` accepts `advisory` (the default, including for existing configurations that omit it) or `off`. Unknown keys and other values fail validation before any remote operation. The setting never changes the managed Ruleset payload, so adding or removing it is not drift.
+- Discovery reads the top-level `.gitattributes` through the contents endpoint on the **discovered** default branch. A `404` is ambiguous (missing file or no access), so absence is confirmed by listing the repository root at the same ref.
+- The pure rule follows gitattributes(5): later lines win, macros (including `binary`) expand, `!attr` returns to unspecified. A repository is compliant when the effective catch-all (`*` or `**`) sets `eol=lf` without unsetting `text`, for example `* text=auto eol=lf`. Later per-extension exceptions such as `*.bat eol=crlf` stay allowed.
+- Findings: `!` warning when the file is missing or declares no catch-all LF policy (including extension-only rules such as `*.sh text eol=lf`), `i` when compliant, `?` notice when the state is unknown. The warning names the remediation: add `* text=auto eol=lf` as the first rule, then run `git add --renormalize .` in a pull request.
+- Contents access is **optional**. A credential without Contents: read (for example the reusable workflow's GitHub App token, narrowed to Administration: write) yields an `unknown` notice with the HTTP status and remediation; it never fails preflight, plan or apply, and messages never contain token material. Preflight is unchanged.
+
 ## Managed-state boundary
 
 AppFactory will own only the repository ruleset whose configured stable name matches the normalized policy. It must not delete or rewrite unrelated rulesets or classic branch-protection settings. Existing protections layer with AppFactory governance according to GitHub's ruleset behavior.
@@ -200,6 +224,8 @@ AppFactory will own only the repository ruleset whose configured stable name mat
 The client requests repository-level branch rulesets with `includes_parents=false`. Reconciliation stops before mutation if more than one repository ruleset has the managed name, because guessing ownership could overwrite the wrong policy. A create response lost after GitHub accepts the request is safe to retry: the next inspection resolves the newly created ruleset by stable name and converges without a duplicate.
 
 Disabling governance means AppFactory stops reconciling its policy. Destructive cleanup is not part of the V1 contract.
+
+Repository files are outside managed state. The line-ending check reads `.gitattributes` and reports a finding; neither `plan` nor `apply` has a code path that writes repository contents.
 
 ## Brownfield adoption contract
 
@@ -232,6 +258,7 @@ The ecosystem reconnaissance for V1 produced this decision:
 - **Adapt:** use the platform-native `fetch` available to the Node 24 Action runtime instead of adding a client dependency for the small REST surface.
 - **Learn:** follow GitHub's layered-rules behavior and read-before-write API model for brownfield adoption.
 - **Build:** keep AppFactory's policy normalization, ownership rules, plan/apply output and reconciliation core local because these are product-specific guarantees not provided by the API itself.
+- **Build (line endings):** the `.gitattributes` rule is a small pure function following gitattributes(5). The available parsers (for example the npm `git-attributes` package) have low adoption and would add the Action's first runtime dependency for a few dozen lines of logic.
 
 References:
 
@@ -239,6 +266,8 @@ References:
 - [Creating rulesets for a repository](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
 - [Repository rules REST API](https://docs.github.com/en/rest/repos/rules)
 - [Protected branches REST API](https://docs.github.com/en/rest/branches/branch-protection)
+- [Repository contents REST API](https://docs.github.com/en/rest/repos/contents)
+- [gitattributes(5)](https://git-scm.com/docs/gitattributes)
 
 ## RAIDER verification
 

@@ -119,6 +119,21 @@ export function createGitHubRestClient({
     return `${repositoryPath(repositoryFullName)}/branches/${encodeURIComponent(branchName.trim())}/protection`;
   }
 
+  function contentsPath(repositoryFullName, contentPath) {
+    if (typeof contentPath !== 'string') throw new Error('contentPath must be a string.');
+    const segments = contentPath.split('/').filter(Boolean);
+    if (segments.some((segment) => segment === '.' || segment === '..')) {
+      throw new Error('contentPath must not contain relative segments.');
+    }
+    const suffix = segments.map((segment) => encodeURIComponent(segment)).join('/');
+    return `${repositoryPath(repositoryFullName)}/contents${suffix ? `/${suffix}` : ''}`;
+  }
+
+  function contentsRef(ref) {
+    if (typeof ref !== 'string' || !ref.trim()) throw new Error('ref must be a non-empty string.');
+    return ref.trim();
+  }
+
   return Object.freeze({
     getRepository(repositoryFullName) {
       return request('GET', repositoryPath(repositoryFullName));
@@ -230,6 +245,53 @@ export function createGitHubRestClient({
         if (error instanceof GitHubRestError && error.status === 404) return null;
         throw error;
       }
+    },
+
+    // Read-only text file at a ref. Returns null when GitHub answers 404; every
+    // other failure is a GitHubRestError so callers can classify permissions.
+    async getRepositoryTextFile(repositoryFullName, filePath, ref) {
+      let payload;
+      try {
+        payload = await request('GET', contentsPath(repositoryFullName, filePath), {
+          query: { ref: contentsRef(ref) }
+        });
+      } catch (error) {
+        if (error instanceof GitHubRestError && error.status === 404) return null;
+        throw error;
+      }
+      if (
+        !payload || typeof payload !== 'object' || Array.isArray(payload)
+        || payload.type !== 'file' || payload.encoding !== 'base64'
+        || typeof payload.content !== 'string'
+      ) {
+        throw new Error(`GitHub returned no readable text content for "${filePath}".`);
+      }
+      return {
+        path: payload.path,
+        sha: payload.sha,
+        text: Buffer.from(payload.content, 'base64').toString('utf8')
+      };
+    },
+
+    // Read-only directory listing at a ref. GitHub lists at most 1,000 entries;
+    // `complete` is false when that limit may have truncated the listing.
+    async listRepositoryDirectory(repositoryFullName, directoryPath, ref) {
+      let payload;
+      try {
+        payload = await request('GET', contentsPath(repositoryFullName, directoryPath), {
+          query: { ref: contentsRef(ref) }
+        });
+      } catch (error) {
+        if (error instanceof GitHubRestError && error.status === 404) return null;
+        throw error;
+      }
+      if (!Array.isArray(payload)) {
+        throw new Error(`GitHub returned no directory listing for "${directoryPath || '/'}".`);
+      }
+      return {
+        entries: payload.map((entry) => ({ name: entry?.name, type: entry?.type })),
+        complete: payload.length < 1000
+      };
     },
 
     async listRepositoryRulesets(repositoryFullName) {
