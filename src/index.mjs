@@ -518,7 +518,7 @@ async function ensureProjectItem(projectId, contentId, itemMap = null) {
   return result;
 }
 
-async function setSingleSelect(project, itemId, configuredFieldName, optionName) {
+async function setSingleSelect(project, itemId, configuredFieldName, optionName, {strict=false}={}) {
   if (!configuredFieldName || !optionName) return;
 
   const mutation = `
@@ -555,15 +555,19 @@ async function setSingleSelect(project, itemId, configuredFieldName, optionName)
   };
 
   let resolved = resolveFieldOption(project);
-  if (!resolved) return;
+  if (!resolved) {
+    if(strict)throw Error('Required Project field or option unavailable; serialized reconciliation required.');
+    return;
+  }
 
   const writeValue = async ({ field, option }) => {
-    await graphql(mutation, {
+    const result=await graphql(mutation, {
       projectId: project.id,
       itemId,
       fieldId: field.id,
       optionId: option.id
     });
+    if(strict&&result?.updateProjectV2ItemFieldValue?.projectV2Item?.id!==itemId)throw Error('Project field write not acknowledged');
   };
 
   try {
@@ -594,13 +598,13 @@ async function setSingleSelect(project, itemId, configuredFieldName, optionName)
   console.log(`Set ${configuredFieldName} -> ${resolved.option.name}`);
 }
 
-async function applyIssueFields(project, issue, itemId, status) {
+async function applyIssueFields(project, issue, itemId, status, {strict=false}={}) {
   const metadata = issueMetadata(issue, config);
-  await setSingleSelect(project, itemId, config.fields.status, status);
-  await setSingleSelect(project, itemId, config.fields.priority, metadata.priority);
-  await setSingleSelect(project, itemId, config.fields.workType, metadata.workType);
-  await setSingleSelect(project, itemId, config.fields.phase, metadata.phase);
-  await setSingleSelect(project, itemId, config.fields.size, metadata.size);
+  await setSingleSelect(project, itemId, config.fields.status, status,{strict});
+  await setSingleSelect(project, itemId, config.fields.priority, metadata.priority,{strict});
+  await setSingleSelect(project, itemId, config.fields.workType, metadata.workType,{strict});
+  await setSingleSelect(project, itemId, config.fields.phase, metadata.phase,{strict});
+  await setSingleSelect(project, itemId, config.fields.size, metadata.size,{strict});
 }
 
 async function loadIssue(number) {
@@ -777,7 +781,7 @@ async function handleIssueEvent(project, { reconcileSchema = true } = {}) {
   if (reconcileSchema && isBootstrapEnabled(config)) await ensureProjectSchema(project, [issue]);
   const { itemId } = await ensureProjectItem(project.id, issue.node_id);
   const status = issueStatusForAction(event.action, config.statusTransitions);
-  await applyIssueFields(project, issue, itemId, status);
+  await applyIssueFields(project, issue, itemId, status,{strict:config.project.fastPath===true&&event.action==='edited'});
   console.log(`Synced Issue #${issue.number}: ${issue.title}`);
 }
 
@@ -841,6 +845,17 @@ async function runReceiptPilot() {
 async function runProjectBootstrapPhase() {
   if(receiptPilot==='true'){
     await runReceiptPilot();
+    return;
+  }
+  // For opted-in edited events, fallback can reconcile the current schema
+  // but must never reimport/reset the mature backlog or create a Project.
+  if(config.project.fastPath===true&&eventName==='issues'&&event.action==='edited'){
+    const existing=await resolveProject({allowCreate:false,waitForExisting:false});
+    const issues=await schemaIssuesForCurrentEvent();
+    await ensureRepositoryLinked(existing.project,existing.repository);
+    await ensureProjectSchema(existing.project,issues,{freshProject:false});
+    await ensureBoardView(existing.project);
+    console.log('Non-destructive edited issue fallback schema reconciled.');
     return;
   }
   const resolution = await resolveProject({ allowCreate: true });

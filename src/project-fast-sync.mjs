@@ -72,6 +72,7 @@ export async function runEditedFastPath({config,eventName,event,repository,proje
     if(![finalProject.repositories,finalProject.fields,finalProject.views].every(complete)||schemaFingerprint(project)!==schemaFingerprint(finalProject)||issueKey(finalIssue)!==issueKey(issue)||!await recheckConfig())return fallback('state-changed-after-write');
     const finalItem=member(await readItems([issue.id]),issue.id);
     if(finalItem.id!==item.id||metadataPlan(config,finalIssue,finalProject,finalItem).length!==0)return fallback('readback-mismatch');
+    if(issueKey(await readIssue(issue.number))!==issueKey(issue)||!await recheckConfig())return fallback('state-changed-after-readback');
     return {decision:'done',reason:'metadata-converged',writes};
   }catch{
     // Partial metadata writes are idempotent and can be reconciled on the
