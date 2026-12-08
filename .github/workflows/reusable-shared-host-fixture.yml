@@ -1,0 +1,33 @@
+name: Synthetic nested host routing
+on:
+  workflow_call:
+    inputs:
+      host_drift_in_qualification:
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Advisory watch
+        run: echo "Synthetic watch"
+  host-drift:
+    if: ${{ inputs.host_drift_in_qualification != true }}
+    name: drift / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Host Drift
+        run: echo "Synthetic host verification"
+  image-drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Image Drift
+        run: echo "Synthetic image verification"

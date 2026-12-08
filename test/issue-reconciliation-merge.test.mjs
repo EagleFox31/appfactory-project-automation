@@ -102,3 +102,41 @@ test('reopened issue with an advanced main cannot be closed by historical delive
  f.issue.state='open';f.args.client.getBranch=async()=>({commit:{sha:head}});
  assert.equal((await reconcileMergedIssue(f.args)).reason,'MAIN_ADVANCED');assert.equal(f.writes.length,1);
 });
+
+function jobFixture(){
+ const f=fixture();
+ f.run.run_attempt=1;f.run.updated_at=now;
+ f.args.policy.requiredCiJobs=[{name:'qualification / Linux',steps:['SQLite','Host Drift']},{name:'qualification / Windows',steps:['SQLite','Host Drift']}];
+ const jobs=f.args.policy.requiredCiJobs.map((spec,i)=>({id:i+100,name:spec.name,run_id:7,run_attempt:1,status:'completed',conclusion:'success',steps:spec.steps.map(name=>({name,status:'completed',conclusion:'success'}))}));
+ f.args.client.getWorkflowAttemptJobs=async(repo,id,attempt)=>{assert.equal(repo,repository);assert.equal(id,7);assert.equal(attempt,1);return {total_count:jobs.length,jobs};};
+ return {...f,jobs};
+}
+test('explicit required CI jobs allow only complete successful attempt evidence',async()=>{
+ const f=jobFixture();assert.equal((await reconcileMergedIssue(f.args)).decision,'closed');assert.equal(f.writes.length,1);
+});
+test('successful workflow with skipped or ambiguous qualification never writes',async()=>{
+ for(const change of [
+  f=>f.jobs[0].conclusion='skipped',
+  f=>f.jobs[1].steps[0].conclusion='skipped',
+  f=>f.jobs[0].steps.pop(),
+  f=>f.jobs.pop(),
+  f=>f.jobs.push({...f.jobs[0],id:777}),
+  f=>f.jobs[0].run_attempt=2,
+  f=>f.jobs[0].run_id=8,
+  f=>f.jobs[0].steps.push({...f.jobs[0].steps[0]}),
+  f=>f.args.client.getWorkflowAttemptJobs=async()=>({total_count:101,jobs:f.jobs}),
+  f=>delete f.args.client.getWorkflowAttemptJobs,
+  f=>f.args.policy.requiredCiJobs=[],
+  f=>f.jobs[0].status='in_progress'
+ ]){const f=jobFixture();change(f);assert.equal((await reconcileMergedIssue(f.args)).decision,'blocked');assert.equal(f.writes.length,0);}
+});
+test('qualification changed between initial proof and final write blocks',async()=>{
+ const f=jobFixture(),read=f.args.client.getWorkflowAttemptJobs;
+ let calls=0;
+ f.args.client.getWorkflowAttemptJobs=async(...args)=>{if(++calls===2)f.jobs[1].steps[0].conclusion='failure';return read(...args);};
+ assert.equal((await reconcileMergedIssue(f.args)).reason,'REQUIRED_CI_JOBS_CHANGED');assert.equal(f.writes.length,0);
+});
+test('already completed recovery also requires real qualification jobs',async()=>{
+ const f=jobFixture();f.issue.state='closed';f.issue.state_reason='completed';f.jobs[0].conclusion='skipped';
+ assert.equal((await reconcileMergedIssue(f.args)).reason,'REQUIRED_CI_JOBS_UNVERIFIED');assert.equal(f.writes.length,0);
+});
