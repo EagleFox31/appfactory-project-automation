@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {validateRequiredCiJobs,verifyRequiredCiJobs} from './issue-reconciliation-ci-jobs.mjs';
 import {issueBodyDigest} from './issue-acceptance.mjs';
 import {planChecklistReconciliation} from './issue-checklist-reconciliation.mjs';
 const sha=/^[a-f0-9]{40}$/;
@@ -13,7 +14,7 @@ const matchesRun=(run,repository,branch,path,runId)=>run?.id===runId&&run.reposi
 // operational acceptance still use the existing strict approved writer.
 export async function reconcileMergedIssue({client,repository,runId,policy,apply=false}){
   if(policy?.repository!==repository||policy.mergeDrivenImplementation!==true||
-    !Array.isArray(policy.reviewerIds)||!policy.reviewerIds.length||!policy.reviewerIds.every(id)||
+    !validateRequiredCiJobs(policy.requiredCiJobs)||!Array.isArray(policy.reviewerIds)||!policy.reviewerIds.length||!policy.reviewerIds.every(id)||
     typeof policy.ciWorkflow!=='string'||!/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/.test(policy.ciWorkflow)||!id(runId))return blocked('POLICY_INVALID');
   let writeStarted=false;
   try{
@@ -22,6 +23,7 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     const branch=meta.default_branch, run=await client.getWorkflowRun(repository,runId);
     if(!matchesRun(run,repository,branch,policy.ciWorkflow,runId))return skipped('NOT_SUCCESSFUL_MAIN_CI');
     const revision=run.head_sha;
+    if(!await verifyRequiredCiJobs({client,repository,run,required:policy.requiredCiJobs}))return blocked('REQUIRED_CI_JOBS_UNVERIFIED');
     // Discover the candidate from the actual immutable commit diff, not an
     // eventually consistent PR association index. The filename is only a
     // locator; the full PR record is independently verified below.
@@ -100,6 +102,16 @@ export async function reconcileMergedIssue({client,repository,runId,policy,apply
     if((await client.getBranch(repository,branch))?.commit?.sha!==revision)return blocked('MAIN_ADVANCED');
     const current=await client.getIssue(repository,issue.number);
     if(current?.state!=='open'||current.number!==issue.number||current.updated_at!==plan.expectedUpdatedAt||issueBodyDigest(current.body)!==plan.expectedBodySha256)return blocked('STALE_ISSUE');
+    if(policy.requiredCiJobs!==undefined){
+      const latest=await client.getWorkflowRun(repository,runId);
+      if(!matchesRun(latest,repository,branch,policy.ciWorkflow,runId)||latest.head_sha!==revision||
+         latest.run_attempt!==run.run_attempt||latest.updated_at!==run.updated_at||
+         !await verifyRequiredCiJobs({client,repository,run:latest,required:policy.requiredCiJobs}))return blocked('REQUIRED_CI_JOBS_CHANGED');
+      // Keep stale-state checks adjacent to the write after provider rechecks.
+      if((await client.getBranch(repository,branch))?.commit?.sha!==revision)return blocked('MAIN_ADVANCED');
+      const finalIssue=await client.getIssue(repository,issue.number);
+      if(finalIssue?.state!=='open'||finalIssue.number!==issue.number||finalIssue.updated_at!==plan.expectedUpdatedAt||issueBodyDigest(finalIssue.body)!==plan.expectedBodySha256)return blocked('STALE_ISSUE');
+    }
     writeStarted=true;
     let ambiguousResponse=false;
     try {

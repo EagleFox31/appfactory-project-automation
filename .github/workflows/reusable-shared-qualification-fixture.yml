@@ -1,0 +1,75 @@
+name: Synthetic shared qualification routing
+on:
+  workflow_call:
+    inputs:
+      st06:
+        type: boolean
+        required: true
+      dt01:
+        type: boolean
+        required: true
+      reduced_linux:
+        type: boolean
+        default: false
+      authority_release:
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  security-evidence:
+    if: ${{ inputs.st06 }}
+    uses: ./.github/workflows/reusable-shared-host-fixture.yml
+    with:
+      host_drift_in_qualification: ${{ !inputs.reduced_linux }}
+  qualification:
+    if: ${{ inputs.st06 }}
+    name: qualification / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.reduced_linux && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    # All fixtures run on Linux. Matrix values are labels only.
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: SQLite
+        run: echo "Synthetic regression"
+      - name: Host Drift
+        run: echo "Synthetic host verification"
+  sql-tests:
+    if: ${{ inputs.dt01 && (!inputs.st06 || inputs.reduced_linux) }}
+    name: sql-tests / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.st06 && '["windows-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: SQLite
+        run: echo "Synthetic regression"
+  shared-verdict:
+    if: ${{ always() }}
+    needs: [security-evidence, qualification, sql-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      ST06: ${{ inputs.st06 }}
+      DT01: ${{ inputs.dt01 }}
+      REDUCED: ${{ inputs.reduced_linux }}
+      RELEASE: ${{ inputs.authority_release }}
+      RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - name: Check owning jobs
+        run: |
+          python - <<'PY'
+          import json, os
+          st06, dt01, reduced, release = [os.environ[k] == 'true' for k in ('ST06','DT01','REDUCED','RELEASE')]
+          assert not reduced or st06, 'reduced matrix requires qualification'
+          assert not release or (st06 and not reduced), 'release requires full matrix'
+          results = json.loads(os.environ['RESULTS'])
+          expected = {'security-evidence': st06, 'qualification': st06, 'sql-tests': dt01 and (not st06 or reduced)}
+          for name, required in expected.items():
+              assert results[name]['result'] == ('success' if required else 'skipped'), (name, results[name])
+          print('SHARED_QUALIFICATION_PASS')
+          PY
