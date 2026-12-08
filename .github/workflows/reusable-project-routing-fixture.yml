@@ -1,0 +1,146 @@
+name: Synthetic Project routing fixture
+on:
+  workflow_call:
+    inputs:
+      report_only:
+        type: boolean
+        default: false
+      compact_validation:
+        type: boolean
+        default: false
+      edited_fast_path:
+        type: boolean
+        default: false
+      authentication:
+        type: string
+        default: 'token'
+      event_name:
+        type: string
+        default: 'issues'
+      event_action:
+        type: string
+        default: 'edited'
+      issue_number:
+        type: string
+        default: ''
+      fast_result:
+        type: string
+        default: 'done'
+      expected:
+        type: string
+        default: 'legacy-token'
+permissions: {}
+jobs:
+  report:
+    if: ${{ inputs.report_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Synthetic report; no credentials or provider operations"
+  validate:
+    if: ${{ !inputs.report_only && (!inputs.compact_validation || (inputs.authentication != 'token' && inputs.authentication != 'github-app-user' && inputs.authentication != 'broker-user')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Synthetic validate; no credentials or provider operations"
+  fast-token:
+    if: ${{ !cancelled() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && inputs.edited_fast_path && inputs.compact_validation && inputs.event_name == 'issues' && inputs.event_action == 'edited' && inputs.issue_number == '' }}
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      result: ${{ steps.fast.outputs.fast-path-result }}
+    steps:
+      - name: Synthetic fast result (no API)
+        id: fast
+        env:
+          FAST_RESULT: ${{ inputs.fast_result }}
+        run: |
+          case "$FAST_RESULT" in
+            done|fallback) printf 'fast-path-result=%s\n' "$FAST_RESULT" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+  bootstrap-token:
+    if: ${{ !cancelled() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.fast-token.result == 'skipped' || (needs.fast-token.result == 'success' && needs.fast-token.outputs.result != 'done')) }}
+    needs:
+      - validate
+      - fast-token
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Synthetic bootstrap-token; no credentials or provider operations"
+  sync-token:
+    if: ${{ always() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.bootstrap-token.result == 'success' || needs.bootstrap-token.result == 'cancelled') }}
+    needs:
+      - validate
+      - bootstrap-token
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Synthetic sync-token; no credentials or provider operations"
+  fast-github-app-user:
+    if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && inputs.edited_fast_path && inputs.compact_validation && inputs.event_name == 'issues' && inputs.event_action == 'edited' && inputs.issue_number == '' }}
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      result: ${{ steps.fast.outputs.fast-path-result }}
+    steps:
+      - name: Synthetic fast result (no API)
+        id: fast
+        env:
+          FAST_RESULT: ${{ inputs.fast_result }}
+        run: |
+          case "$FAST_RESULT" in
+            done|fallback) printf 'fast-path-result=%s\n' "$FAST_RESULT" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+  bootstrap-github-app-user:
+    if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.fast-github-app-user.result == 'skipped' || (needs.fast-github-app-user.result == 'success' && needs.fast-github-app-user.outputs.result != 'done')) }}
+    needs:
+      - validate
+      - fast-github-app-user
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Synthetic bootstrap-github-app-user; no credentials or provider operations"
+  sync-github-app-user:
+    if: ${{ always() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.bootstrap-github-app-user.result == 'success' || needs.bootstrap-github-app-user.result == 'cancelled') }}
+    needs:
+      - validate
+      - bootstrap-github-app-user
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Synthetic sync-github-app-user; no credentials or provider operations"
+  verify:
+    if: ${{ always() }}
+    needs:
+      - report
+      - validate
+      - fast-token
+      - bootstrap-token
+      - sync-token
+      - fast-github-app-user
+      - bootstrap-github-app-user
+      - sync-github-app-user
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Assert actual scheduler results
+        env:
+          EXPECTED_CASE: ${{ inputs.expected }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python - <<'PY'
+          import os, json
+          expected = {"legacy-token":["validate","bootstrap-token","sync-token"],"compact-broker":["bootstrap-github-app-user","sync-github-app-user"],"fast-hit-broker":["fast-github-app-user"],"fast-miss-token":["fast-token","bootstrap-token","sync-token"],"report-only":["report"],"other-event":["bootstrap-token","sync-token"]}
+          all_jobs = ["report","validate","fast-token","bootstrap-token","sync-token","fast-github-app-user","bootstrap-github-app-user","sync-github-app-user"]
+          results = json.loads(os.environ["RESULTS"])
+          wanted = set(expected[os.environ["EXPECTED_CASE"]])
+          assert set(results) == set(all_jobs), results
+          for name in all_jobs:
+              actual = results[name]["result"]
+              assert actual == ("success" if name in wanted else "skipped"), (name,actual,wanted)
+          print("ROUTING_PASS", os.environ["EXPECTED_CASE"], len(wanted), "workload jobs")
+          PY

@@ -1,0 +1,52 @@
+name: FinOps scheduler qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/reusable-project-automation.yml'
+      - '.github/workflows/reusable-project-routing-fixture.yml'
+      - '.github/workflows/finops-scheduler-qualification.yml'
+permissions: {}
+jobs:
+  legacy-token:
+    uses: ./.github/workflows/reusable-project-routing-fixture.yml
+    with:
+      expected: 'legacy-token'
+      authentication: 'token'
+  compact-broker:
+    uses: ./.github/workflows/reusable-project-routing-fixture.yml
+    with:
+      expected: 'compact-broker'
+      authentication: 'broker-user'
+      compact_validation: true
+  fast-hit-broker:
+    uses: ./.github/workflows/reusable-project-routing-fixture.yml
+    with:
+      expected: 'fast-hit-broker'
+      authentication: 'broker-user'
+      compact_validation: true
+      edited_fast_path: true
+      fast_result: 'done'
+  fast-miss-token:
+    uses: ./.github/workflows/reusable-project-routing-fixture.yml
+    with:
+      expected: 'fast-miss-token'
+      authentication: 'token'
+      compact_validation: true
+      edited_fast_path: true
+      fast_result: 'fallback'
+  report-only:
+    uses: ./.github/workflows/reusable-project-routing-fixture.yml
+    with:
+      expected: 'report-only'
+      authentication: 'broker-user'
+      report_only: true
+      compact_validation: true
+      edited_fast_path: true
+  other-event:
+    uses: ./.github/workflows/reusable-project-routing-fixture.yml
+    with:
+      expected: 'other-event'
+      authentication: 'token'
+      compact_validation: true
+      edited_fast_path: true
+      event_action: 'closed'
