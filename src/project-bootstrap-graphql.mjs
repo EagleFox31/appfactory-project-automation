@@ -2,8 +2,8 @@
 const PAGE=100;
 const validId=x=>typeof x==='string'&&x.trim().length>0;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
-export async function collectConnection(read,{limit=100,maxPages=Math.max(1,Math.ceil(limit/PAGE))}={}){
-  if(typeof read!=='function'||!positive(limit)||!positive(maxPages)||limit>10000||maxPages>100)throw Error('invalid pagination bounds');
+export async function collectConnection(read,{limit=100,maxPages=Math.max(1,Math.ceil(limit/PAGE)),keyOf=n=>n?.id}={}){
+  if(typeof read!=='function'||typeof keyOf!=='function'||!positive(limit)||!positive(maxPages)||limit>10000||maxPages>100)throw Error('invalid pagination bounds');
   let after=null,total=null;
   const nodes=[],ids=new Set(),cursors=new Set();
   for(let page=0;page<maxPages;page++){
@@ -12,8 +12,9 @@ export async function collectConnection(read,{limit=100,maxPages=Math.max(1,Math
     if(total!==null&&total!==c.totalCount)throw Error('connection count changed');
     total=c.totalCount;
     for(const n of c.nodes){
-      if(!validId(n?.id)||ids.has(n.id))throw Error('duplicate or missing node identity');
-      ids.add(n.id);nodes.push(n);
+      const key=keyOf(n);
+      if(!validId(key)||ids.has(key))throw Error('duplicate or missing node identity');
+      ids.add(key);nodes.push(n);
     }
     if(nodes.length>total||nodes.length>limit)throw Error('connection exceeds declared total');
     if(!c.pageInfo.hasNextPage){
@@ -35,7 +36,7 @@ const projectQueries = Object.freeze({
   fields: 'query BootstrapFields($id:ID!,$after:String){node(id:$id){... on ProjectV2{id fields(first:100,after:$after){totalCount '+fieldSelection+' pageInfo{hasNextPage endCursor}}}}}',
   items: 'query BootstrapItems($id:ID!,$after:String){node(id:$id){... on ProjectV2{id items(first:100,after:$after){totalCount nodes{id isArchived content{__typename ... on Issue{id} ... on PullRequest{id}}} pageInfo{hasNextPage endCursor}}}}}'
 });
-const valuesQuery='query BootstrapValues($id:ID!,$after:String){node(id:$id){... on ProjectV2Item{id project{id} content{__typename ... on Issue{id}} fieldValues(first:100,after:$after){totalCount nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue{id optionId field{... on ProjectV2SingleSelectField{id}}} ... on ProjectV2ItemFieldDateValue{id} ... on ProjectV2ItemFieldIterationValue{id} ... on ProjectV2ItemFieldNumberValue{id} ... on ProjectV2ItemFieldTextValue{id} ... on ProjectV2ItemFieldLabelValue{id} ... on ProjectV2ItemFieldMilestoneValue{id} ... on ProjectV2ItemFieldPullRequestValue{id} ... on ProjectV2ItemFieldRepositoryValue{id} ... on ProjectV2ItemFieldReviewerValue{id} ... on ProjectV2ItemFieldUserValue{id}} pageInfo{hasNextPage endCursor}}}}}';
+const valuesQuery='query BootstrapValues($id:ID!,$after:String){node(id:$id){... on ProjectV2Item{id project{id} content{__typename ... on Issue{id}} fieldValues(first:100,after:$after){totalCount edges{cursor node{__typename ... on ProjectV2ItemFieldSingleSelectValue{id optionId field{... on ProjectV2SingleSelectField{id}}}}} pageInfo{hasNextPage endCursor}}}}}';
 
 // Exact documents, not arbitrary caller-provided GraphQL text.
 export const BOOTSTRAP_READ_QUERIES=Object.freeze([issuesQuery,...Object.values(projectQueries),valuesQuery]);
@@ -80,8 +81,17 @@ export function createBootstrapGraphqlReader({graphql,owner,name,repositoryNodeI
           const result=await graphql(valuesQuery,{id:item.id,after});
           const n=result?.node;
           if(n?.id!==item.id||n.project?.id!==projectId||n.content?.id!==item.content.id||n.content?.__typename!=='Issue')throw Error('item identity changed');
-          return n.fieldValues;
-        },{limit:100});
+          const c=n.fieldValues;
+          if(!Array.isArray(c?.edges))throw Error('missing field value edges');
+          // Unrelated union members need not expose an ID. The provider edge
+          // cursor proves traversal, while single-select values retain real IDs.
+          return {...c,nodes:c.edges.map(e=>{
+            if(!validId(e?.cursor)||!validId(e?.node?.__typename))throw Error('invalid field value edge');
+            if(e.node.__typename==='ProjectV2ItemFieldSingleSelectValue'&&(!validId(e.node.id)||!validId(e.node.field?.id)||!validId(e.node.optionId)))throw Error('invalid single-select readback');
+            return {cursor:e.cursor,value:e.node};
+          })};
+        },{limit:100,keyOf:n=>n.cursor});
+        item.fieldValues.nodes=item.fieldValues.nodes.map(n=>n.value);
       }
       if(matched.size!==expected.size)throw Error('missing imported issue');
       return items;
