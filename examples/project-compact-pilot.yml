@@ -1,0 +1,36 @@
+# INACTIVE EXAMPLE. Do not install before Project identity and broker approval.
+name: Compact validation pilot (manual only)
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Number of the approved synthetic fixture issue
+        type: string
+        required: true
+      compact_validation:
+        description: False for baseline; true for treatment
+        type: boolean
+        default: false
+      confirm_isolated_pilot:
+        description: Confirm reviewed isolated Project and authorized workflow SHA
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  pilot:
+    if: ${{ github.repository == 'EagleFox31/appfactory-project-automation' && github.ref == 'refs/heads/main' && inputs.confirm_isolated_pilot && inputs.issue_number != '' }}
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write
+    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-project-automation.yml@9ea4eca5ebba5138ce1024982ead1baf616e82cb
+    with:
+      authentication: broker-user
+      broker_url: ${{ vars.APPFACTORY_PROJECT_BROKER_URL }}
+      broker_audience: appfactory-project-automation
+      appfactory_ref: 9ea4eca5ebba5138ce1024982ead1baf616e82cb
+      config_path: .github/project-compact-pilot.json
+      issue_number: ${{ inputs.issue_number }}
+      compact_validation: ${{ inputs.compact_validation }}
+      runs_on: '"ubuntu-latest"'
