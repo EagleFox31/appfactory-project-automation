@@ -75,7 +75,7 @@ test('integrated read-only observation, real Git/ZIP, REST collector and eligibi
           const item=f.items.nodes.find(x=>x.id===variables.id);
           const edges=item.fieldValues.nodes.map((value,i)=>({cursor:'edge'+i,node:{id:'value'+i,...value}}));
           edges.push({cursor:'unrelated',node:{__typename:'ProjectV2ItemIssueFieldValue'}});
-          return json({data:{node:{id:item.id,project:node,content:item.content,fieldValues:{edges,totalCount:edges.length,pageInfo:{hasNextPage:false}}}}});
+          return json({data:{node:{id:item.id,isArchived:item.isArchived,project:node,content:item.content,fieldValues:{edges,totalCount:edges.length,pageInfo:{hasNextPage:false}}}}});
         }
         throw Error('unexpected GraphQL operation');
       }

@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {createBootstrapReader} from './github/bootstrap-reader.mjs';
 import {collectBootstrapProof} from './project-bootstrap-provider.mjs';
 import {runEditedFastPath} from './project-fast-sync.mjs';
+import {resolveObservationProject} from './project-bootstrap-observation-runtime.mjs';
 import { fileURLToPath } from 'node:url';
 import {createBootstrapGraphqlReader} from './project-bootstrap-graphql.mjs';
 import {assertPilotScope,pilotIdentity,runBootstrapReceiptPilot,emitPilotReceipt} from './project-bootstrap-pilot.mjs';
@@ -892,12 +893,9 @@ async function runFastPathOnly(){
     const configDigest=createHash('sha256').update(fs.readFileSync(configPath)).digest('hex');
     const rest=createBootstrapReader({repository:repositoryFullName,token:process.env.GITHUB_TOKEN});
     const repo=await rest.repository();
-    const context=await loadProjectContext();
-    const inventory=context.owner.projectsV2;
-    if(!Array.isArray(inventory?.nodes)||inventory.totalCount!==inventory.nodes.length||inventory.pageInfo?.hasNextPage!==false)throw Error('incomplete project inventory');
-    const matches=inventory.nodes.filter(p=>p.title===config.project.title);
-    if(matches.length!==1||context.repository.id!==repo.node_id||repo.id!==Number(process.env.GITHUB_REPOSITORY_ID)||repo.default_branch!==policy.defaultBranch)throw Error('project identity mismatch');
-    const projectId=matches[0].id;
+    if(repo.id!==Number(process.env.GITHUB_REPOSITORY_ID)||repo.default_branch!==policy.defaultBranch||typeof repo.node_id!=='string')throw Error('repository identity mismatch');
+    // Resolve only the project identity, not every owner's project schema.
+    const projectId=await resolveObservationProject({graphql,config});
     const reader=createBootstrapGraphqlReader({graphql,owner:repositoryOwner,name:repositoryName,repositoryNodeId:repo.node_id,projectId});
     const recheckConfig=async()=>{
       const b=await rest.branch(policy.defaultBranch);
@@ -911,7 +909,7 @@ async function runFastPathOnly(){
         if(d?.repository?.id!==repo.node_id)throw Error('repository changed');
         return d.repository.issue;
       },
-      readProject:reader.readProject,readItems:reader.readItems,recheckConfig,
+      readProject:reader.readCompactProject,readItems:reader.readTargetItem,recheckConfig,
       writeField:async variables=>{
         const d=await graphql('mutation SetProjectField($projectId:ID!,$itemId:ID!,$fieldId:ID!,$optionId:String!){updateProjectV2ItemFieldValue(input:{projectId:$projectId,itemId:$itemId,fieldId:$fieldId,value:{singleSelectOptionId:$optionId}}){projectV2Item{id}}}',variables);
         if(d?.updateProjectV2ItemFieldValue?.projectV2Item?.id!==variables.itemId)throw Error('field write not acknowledged');

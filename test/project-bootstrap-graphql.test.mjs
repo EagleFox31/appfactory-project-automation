@@ -39,7 +39,7 @@ function fixture(){
       case 'BootstrapViews':return {node:{id:state.projectId,views:conn([{id:'B',name:'AppFactory Board',layout:'BOARD_LAYOUT'}])}};
       case 'BootstrapFields':return {node:{id:state.projectId,fields:conn(state.fields)}};
       case 'BootstrapItems':return {node:{id:state.projectId,items:conn(structuredClone(state.items))}};
-      case 'BootstrapValues':return {node:{id:v.id,project:{id:state.itemProject},content:{id:state.itemContent,__typename:'Issue'},fieldValues:{totalCount:2,pageInfo:{hasNextPage:false},edges:[{cursor:'e1',node:{id:'V',__typename:'ProjectV2ItemFieldSingleSelectValue',field:{id:'F'},optionId:'O'}},{cursor:'e2',node:{__typename:'ProjectV2ItemIssueFieldValue'}}]}}};
+      case 'BootstrapValues':return {node:{id:v.id,isArchived:false,project:{id:state.itemProject},content:{id:state.itemContent,__typename:'Issue'},fieldValues:{totalCount:2,pageInfo:{hasNextPage:false},edges:[{cursor:'e1',node:{id:'V',__typename:'ProjectV2ItemFieldSingleSelectValue',field:{id:'F'},optionId:'O'}},{cursor:'e2',node:{__typename:'ProjectV2ItemIssueFieldValue'}}]}}};
       default:throw Error('unexpected operation');
     }
   };
