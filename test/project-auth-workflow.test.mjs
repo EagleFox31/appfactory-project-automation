@@ -45,7 +45,9 @@ test('OIDC permission is isolated to brokered Project bootstrap and sync jobs', 
     assert.ok(brokerJob);
     assert.match(brokerJob, /id-token: write/);
     assert.match(brokerJob, /project-authentication: github-app-user/);
-    assert.doesNotMatch(brokerJob, /project_token|PROJECT_TOKEN/);
+    // Compact validation sees only a boolean; never the actual PAT.
+    assert.doesNotMatch(brokerJob, /token: \$\{\{ secrets\.project_token \}\}|PROJECT_TOKEN: \$\{\{ secrets\.project_token \}\}/);
+    assert.match(brokerJob, /HAS_PROJECT_TOKEN: \$\{\{ secrets\.project_token != '' \}\}/);
   }
 });
 
@@ -108,7 +110,7 @@ test('read-only reconciliation uses repository read permissions and skips Projec
   assert.doesNotMatch(report, /id-token:|: write|project_token|PROJECT_TOKEN|broker_url/);
   assert.match(report, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(report, /issue-reconciliation-report\.mjs/);
-  assert.match(validate, /if: \$\{\{ !inputs\.report_only \}\}/);
+  assert.match(validate, /if: \$\{\{ !inputs\.report_only && \(!inputs\.compact_validation/);
   for (const job of ['bootstrap-token', 'bootstrap-github-app-user', 'sync-token', 'sync-github-app-user']) {
     assert.match(workflowJob(job), /needs:/);
   }
