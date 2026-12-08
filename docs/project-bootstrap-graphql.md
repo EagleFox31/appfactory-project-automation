@@ -1,0 +1,7 @@
+# Bootstrap GraphQL readback — research increment
+
+F07/F08 bridge. Read-only GraphQL adapter with fixed queries and injected authenticated transport. Complete open-issue, project membership, schema, view and imported item field-value observations. Bounded pagination checks total counts, cursor progress, duplicates and per-page identity. Limits: 2,000 open issues, 10,000 project items, 100 fields/views/linked repositories and field values per item; incomplete or oversized observations fail closed. Only expected issue items receive individual field-value readbacks. No writes or credential changes.
+
+The producer can consume these three callbacks directly once the action supplies its existing authenticated GraphQL client and the canonical repository/project IDs. The dedicated workflow, exclusive receipt emission, serialized full bootstrap with captured issues, and real GraphQL schema verification remain required. Synthetic GraphQL tests validate the adapter and pagination, not actual provider schema availability. The field-value union selections must be confirmed against a real GitHub Project before activation. Counts/cursors detect some but not all concurrent mutations; they do not prove an atomic snapshot. No active workflows, consumer pins, broker authorization or production project state changed.
+
+Tests: node --test test/project-bootstrap-graphql.test.mjs. CI can run in the public shared repository; no private source data.
