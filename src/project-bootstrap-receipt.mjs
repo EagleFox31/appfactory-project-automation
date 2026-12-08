@@ -14,7 +14,7 @@ function verifyBootstrapReceipt({policy,context,evidence,nowSeconds}={}){
   // is a substitute for provider authentication or a complete provider query.
   if(evidence.providerVerified!==true||evidence.latestProducerRunVerified!==true||evidence.jobsComplete!==true||evidence.artifactsComplete!==true||evidence.workflowBlobSha!==policy.workflowBlobSha||evidence.runtimeSha!==policy.runtimeSha)return reject("incomplete-provider-evidence");
   const {run,jobs,artifacts,receipt,archiveDigest,archiveEntries}=evidence;
-  if(!run||!numeric(run.id)||!numeric(run.run_attempt)||run.repository?.id!==repositoryId||run.head_repository?.id!==repositoryId||run.head_branch!==policy.defaultBranch||run.path!==policy.workflowPath||run.event!=="workflow_dispatch"||!sha(run.head_sha)||run.status!=="completed"||run.conclusion!=="success")return reject("untrusted-or-incomplete-run");
+  if(!run||!numeric(run.id)||!numeric(run.run_attempt)||run.repository?.id!==repositoryId||run.head_repository?.id!==repositoryId||run.head_branch!==policy.defaultBranch||![policy.workflowPath,`${policy.workflowPath}@${policy.defaultBranch}`,`${policy.workflowPath}@refs/heads/${policy.defaultBranch}`].includes(run.path)||run.event!=="workflow_dispatch"||!sha(run.head_sha)||run.status!=="completed"||run.conclusion!=="success")return reject("untrusted-or-incomplete-run");
   const started=instant(run.run_started_at),finished=instant(run.updated_at);
   if(!Number.isFinite(started)||!Number.isFinite(finished)||started>finished||finished>nowSeconds||nowSeconds-finished>policy.maxAgeSeconds)return reject("stale-or-invalid-run-time");
   // Dedicated producer: one job, exact attempt, success. An arbitrary
