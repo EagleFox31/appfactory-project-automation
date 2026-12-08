@@ -48,6 +48,11 @@ inputs:
     required: false
     default: auto
 
+  bootstrap-receipt-pilot:
+    description: Explicit manual full-bootstrap receipt pilot for a pre-provisioned empty test Project only. Disabled by default.
+    required: false
+    default: "false"
+
   issue-number:
     description: Optional issue number for workflow_dispatch resync. Leave empty to run Project bootstrap when enabled. Accepts 15, #15, or issue_number = 15.
     required: false

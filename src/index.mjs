@@ -1,5 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {createBootstrapGraphqlReader} from './project-bootstrap-graphql.mjs';
+import {assertPilotScope,pilotIdentity,runBootstrapReceiptPilot,emitPilotReceipt} from './project-bootstrap-pilot.mjs';
 import { collectIssueEvidence, formatIssueEvidence } from './issue-reconciliation.mjs';
 import { readActionInput } from './action-inputs.mjs';
 import { resolveProjectToken } from './project-auth.mjs';
@@ -32,6 +35,7 @@ const governanceAdministrationVerified =
 const governanceMode = normalizeGovernanceMode(readActionInput('governance-mode'));
 const configPath = path.resolve(readActionInput('config-path') || '.github/project-config.json');
 const executionMode = readActionInput('execution-mode') || 'auto';
+const receiptPilot = readActionInput('bootstrap-receipt-pilot') || 'false';
 const manualIssueNumber = parseIssueNumber(readActionInput('issue-number') || process.env.MANUAL_ISSUE_NUMBER);
 const repositoryFullName = process.env.GITHUB_REPOSITORY;
 const rawEventName = process.env.GITHUB_EVENT_NAME;
@@ -64,6 +68,8 @@ const event = eventPath && fs.existsSync(eventPath)
   ? JSON.parse(fs.readFileSync(eventPath, 'utf8'))
   : {};
 const [repositoryOwner, repositoryName] = repositoryFullName.split('/');
+if (!['true','false'].includes(receiptPilot)) throw Error('Invalid bootstrap-receipt-pilot input');
+if (receiptPilot === 'true') assertPilotScope({config,env:process.env,manualIssueNumber,executionMode,governanceMode});
 
 async function graphql(query, variables = {}) {
   const response = await fetch('https://api.github.com/graphql', {
@@ -122,11 +128,15 @@ async function loadProjectContext() {
         login
         ... on User {
           projectsV2(first: 100) {
+            totalCount
+            pageInfo { hasNextPage }
             nodes { id number title ${details} }
           }
         }
         ... on Organization {
           projectsV2(first: 100) {
+            totalCount
+            pageInfo { hasNextPage }
             nodes { id number title ${details} }
           }
         }
@@ -677,9 +687,9 @@ async function importOpenIssues(project, issues) {
   console.log(`Backlog import complete: ${issues.length} open Issues synchronized (${added} newly added).`);
 }
 
-async function bootstrapProject(project, repository, { freshProject = false } = {}) {
+async function bootstrapProject(project, repository, { freshProject = false, capturedIssues = null } = {}) {
   const shouldImport = config.project.importOpenIssues !== false;
-  const issues = shouldImport ? await loadOpenIssues() : [];
+  const issues = shouldImport ? (capturedIssues ?? await loadOpenIssues()) : [];
   if (eventName === 'workflow_dispatch' && !manualIssueNumber) {
     try {
       await reportOpenIssueEvidence(shouldImport ? issues : await loadOpenIssues());
@@ -789,7 +799,32 @@ async function handlePullRequestEvent(project, { reconcileSchema = true } = {}) 
   }
 }
 
+async function runReceiptPilot() {
+  const identity=await pilotIdentity({env:process.env,consumerRoot:process.cwd(),
+    runtimeRoot:fileURLToPath(new URL('../',import.meta.url)),configFile:configPath});
+  const context=await loadProjectContext();
+  const projects=context.owner.projectsV2;
+  if(!Array.isArray(projects?.nodes)||projects.totalCount!==projects.nodes.length||projects.pageInfo?.hasNextPage!==false)throw Error('incomplete owner project inventory');
+  const matches=projects.nodes.filter(p=>p.title===config.project.title);
+  if(matches.length!==1||context.repository.id!==identity.repositoryNodeId)throw Error('unique pre-provisioned pilot project required');
+  const projectId=matches[0].id;
+  const reader=createBootstrapGraphqlReader({graphql,owner:repositoryOwner,name:repositoryName,repositoryNodeId:identity.repositoryNodeId,projectId});
+  await runBootstrapReceiptPilot({identity:{...identity,projectId},config,reader,
+    bootstrap:async capturedIssues=>{
+      // Refuse a nonempty target immediately before entering the canonical
+      // bootstrap. This does not claim atomicity against external writers.
+      if((await reader.readItems([])).totalCount!==0)throw Error('pilot acquired items concurrently');
+      const project=await fetchProject(projectId);
+      await bootstrapProject(project,context.repository,{freshProject:false,capturedIssues});
+    },
+    emit:raw=>emitPilotReceipt(raw,process.env)});
+}
+
 async function runProjectBootstrapPhase() {
+  if(receiptPilot==='true'){
+    await runReceiptPilot();
+    return;
+  }
   const resolution = await resolveProject({ allowCreate: true });
   const project = resolution.project;
   const manualFullBootstrap = eventName === 'workflow_dispatch' && !manualIssueNumber;
