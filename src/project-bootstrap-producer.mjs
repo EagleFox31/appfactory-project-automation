@@ -36,7 +36,8 @@ function sameIssues(a,b){
   }
   return true;
 }
-export function buildBootstrapReceipt({identity,config,before,after,project,items}={}){
+function buildReceipt({identity,config,before,after,project,items}={},mode){
+  if(!['bootstrap','observation'].includes(mode))throw Error('invalid evidence mode');
   if(!identity||!positive(identity.repositoryId)||!id(identity.repositoryNodeId)||!id(identity.projectId)||!digest(identity.configDigest)||!sha(identity.runtimeSha)||!sha(identity.workflowBlobSha)||!positive(identity.runId)||!positive(identity.runAttempt)||!sha(identity.headSha))throw Error('invalid producer identity');
   if(!isBootstrapEnabled(config)||config.project.linkRepository===false||config.project.importOpenIssues===false||config.project.createBoardView===false)throw Error('full bootstrap required');
   const expected=issueSnapshot(before), observed=issueSnapshot(after);
@@ -76,7 +77,16 @@ export function buildBootstrapReceipt({identity,config,before,after,project,item
   for(const [key,issue] of expected){
     const values=complete(imported.get(key).fieldValues);
     const actual=unique(values.filter(x=>x?.field?.id&&x.__typename==='ProjectV2ItemFieldSingleSelectValue'),x=>x.field.id);
-    const desired={...issueMetadata(issue,config),status:config.statusTransitions.issueOpened};
+    const desired=issueMetadata(issue,config);
+    if(mode==='bootstrap'){
+      desired.status=config.statusTransitions.issueOpened;
+    }else{
+      // Existing workflow state is not an initialization status. Read it,
+      // require one valid configured status, and never write/reset it.
+      const {field,options}=desiredFields.get('status');
+      const current=actual.get(field.id)?.optionId;
+      if(![...options.values()].some(option=>option.id===current))throw Error('existing status missing or invalid');
+    }
     for(const [name,value] of Object.entries(desired)){
       if(!value||!desiredFields.has(name))continue;
       const {field,options}=desiredFields.get(name);
@@ -84,8 +94,13 @@ export function buildBootstrapReceipt({identity,config,before,after,project,item
       if(!option||actual.get(field.id)?.optionId!==option.id)throw Error('imported issue field mismatch');
     }
   }
-  return {version:1,repositoryId:identity.repositoryId,repositoryNodeId:identity.repositoryNodeId,projectId:identity.projectId,configDigest:identity.configDigest,runtimeSha:identity.runtimeSha,workflowBlobSha:identity.workflowBlobSha,runId:identity.runId,runAttempt:identity.runAttempt,headSha:identity.headSha,phases:{repositoryLinked:true,schemaReconciled:true,backlogImported:true,boardEnsured:true,finalReadback:true},openIssuesExpected:expected.size,openIssuesImported:imported.size};
+  const scope={repositoryId:identity.repositoryId,repositoryNodeId:identity.repositoryNodeId,projectId:identity.projectId,configDigest:identity.configDigest,runtimeSha:identity.runtimeSha,workflowBlobSha:identity.workflowBlobSha,runId:identity.runId,runAttempt:identity.runAttempt,headSha:identity.headSha};
+  if(mode==='observation')return {version:2,kind:'read-only-observation',...scope,checks:{repositoryLinked:true,schemaObserved:true,backlogPresent:true,boardObserved:true,statusesValid:true,finalReadback:true},openIssuesExpected:expected.size,openIssuesObserved:imported.size};
+  return {version:1,...scope,phases:{repositoryLinked:true,schemaReconciled:true,backlogImported:true,boardEnsured:true,finalReadback:true},openIssuesExpected:expected.size,openIssuesImported:imported.size};
 }
+
+export function buildBootstrapReceipt(input){return buildReceipt(input,'bootstrap');}
+export function buildObservationReceipt(input){return buildReceipt(input,'observation');}
 
 // A trusted adapter supplies provider readbacks. No proof on errors or partial success.
 export async function produceBootstrapReceipt({identity,config,readOpenIssues,bootstrap,readProject,readItems,emit}){
@@ -98,6 +113,21 @@ export async function produceBootstrapReceipt({identity,config,readOpenIssues,bo
   const items=await readItems(before.nodes.map(x=>x.id));
   const after=await readOpenIssues();
   const receipt=buildBootstrapReceipt({identity,config,before,after,project,items});
+  await emit(JSON.stringify(receipt));
+  return receipt;
+}
+
+// Deliberately no bootstrap callback, no project mutations. The local emitter
+// writes only the observation receipt, after complete before/after reads.
+export async function observeBootstrapReceipt({identity,config,readOpenIssues,readProject,readItems,emit}){
+  if(config?.project?.bootstrapProofObservation!==true||!isBootstrapEnabled(config)||config.project.linkRepository===false||config.project.importOpenIssues===false||config.project.createBoardView===false)throw Error('explicit read-only observation required');
+  if([readOpenIssues,readProject,readItems,emit].some(x=>typeof x!=='function'))throw Error('incomplete observation adapter');
+  const before=await readOpenIssues();
+  issueSnapshot(before);
+  const project=await readProject();
+  const items=await readItems(before.nodes.map(x=>x.id));
+  const after=await readOpenIssues();
+  const receipt=buildObservationReceipt({identity,config,before,after,project,items});
   await emit(JSON.stringify(receipt));
   return receipt;
 }

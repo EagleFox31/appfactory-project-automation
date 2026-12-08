@@ -8,6 +8,9 @@ function verifyBootstrapReceipt({policy,context,evidence,nowSeconds}={}){
   const instant=x=>typeof x==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(x)?Date.parse(x)/1000:NaN;
   if(!numeric(nowSeconds)||!policy||!context||!evidence)return reject("missing-context");
   const {repositoryId,repositoryNodeId,projectId,configDigest}=context;
+  const kind=policy.receiptKind??'bootstrap';
+  if(!['bootstrap','read-only-observation'].includes(kind))return reject('invalid-policy');
+  const expectedVersion=kind==='bootstrap'?1:2;
   if(!numeric(repositoryId)||!id(repositoryNodeId)||!id(projectId)||!digest(configDigest))return reject("invalid-context");
   if(!id(policy.defaultBranch)||!id(policy.workflowPath)||!policy.workflowPath.startsWith(".github/workflows/")||!sha(policy.workflowBlobSha)||!sha(policy.runtimeSha)||!id(policy.jobName)||!numeric(policy.maxAgeSeconds)||policy.maxAgeSeconds>30*86400)return reject("invalid-policy");
   // Only a trusted read-only adapter can supply these observations. No flag
@@ -28,10 +31,17 @@ function verifyBootstrapReceipt({policy,context,evidence,nowSeconds}={}){
   const created=instant(a.created_at),expires=instant(a.expires_at);
   if(!Number.isFinite(created)||!Number.isFinite(expires)||created<started||created>finished||expires<=nowSeconds)return reject("artifact-expired-or-invalid-time");
   if(!digest(archiveDigest)||a.digest!==`sha256:${archiveDigest}`||!Array.isArray(archiveEntries)||archiveEntries.length!==1||archiveEntries[0]!=="bootstrap-receipt.json")return reject("artifact-integrity-mismatch");
-  if(!receipt||receipt.version!==1||receipt.repositoryId!==repositoryId||receipt.repositoryNodeId!==repositoryNodeId||receipt.projectId!==projectId||receipt.configDigest!==configDigest||receipt.runtimeSha!==policy.runtimeSha||receipt.workflowBlobSha!==policy.workflowBlobSha||receipt.runId!==run.id||receipt.runAttempt!==run.run_attempt||receipt.headSha!==run.head_sha)return reject("receipt-binding-mismatch");
-  const phases=receipt.phases;
-  if(!phases||phases.repositoryLinked!==true||phases.schemaReconciled!==true||phases.backlogImported!==true||phases.boardEnsured!==true||phases.finalReadback!==true)return reject("bootstrap-not-complete");
-  if(!Number.isSafeInteger(receipt.openIssuesExpected)||receipt.openIssuesExpected<0||receipt.openIssuesImported!==receipt.openIssuesExpected)return reject("incomplete-backlog");
+  if(!receipt||receipt.version!==expectedVersion||receipt.repositoryId!==repositoryId||receipt.repositoryNodeId!==repositoryNodeId||receipt.projectId!==projectId||receipt.configDigest!==configDigest||receipt.runtimeSha!==policy.runtimeSha||receipt.workflowBlobSha!==policy.workflowBlobSha||receipt.runId!==run.id||receipt.runAttempt!==run.run_attempt||receipt.headSha!==run.head_sha)return reject("receipt-binding-mismatch");
+  if(!Number.isSafeInteger(receipt.openIssuesExpected)||receipt.openIssuesExpected<0)return reject("incomplete-backlog");
+  if(kind==='bootstrap'){
+    const phases=receipt.phases;
+    if(receipt.kind!==undefined||!phases||phases.repositoryLinked!==true||phases.schemaReconciled!==true||phases.backlogImported!==true||phases.boardEnsured!==true||phases.finalReadback!==true)return reject("bootstrap-not-complete");
+    if(receipt.openIssuesImported!==receipt.openIssuesExpected)return reject("incomplete-backlog");
+  }else{
+    const c=receipt.checks;
+    if(receipt.kind!==kind||receipt.phases!==undefined||receipt.openIssuesImported!==undefined||!c||c.repositoryLinked!==true||c.schemaObserved!==true||c.backlogPresent!==true||c.boardObserved!==true||c.statusesValid!==true||c.finalReadback!==true)return reject("observation-not-complete");
+    if(receipt.openIssuesObserved!==receipt.openIssuesExpected)return reject("incomplete-backlog");
+  }
   return {proof:{verified:true,complete:true,projectId,repositoryId:repositoryNodeId,configDigest},reason:"verified-bootstrap-receipt",provenance:{runId:run.id,runAttempt:run.run_attempt,artifactId:a.id,archiveDigest,finishedAt:run.updated_at}};
 }
 export {verifyBootstrapReceipt};
