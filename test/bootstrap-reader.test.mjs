@@ -65,3 +65,14 @@ test('real ZIP receipt: digest, single entry, canonical JSON',async()=>{
     const bad=await archive(raw,extra);await assert.rejects(decodeBootstrapArchive(bad,'sha256:'+hash(bad)));
   }
 });
+
+test('dispatch history is not filtered by creation time',async()=>{
+  const reader=createBootstrapReader({repository:'example/repo',token:'synthetic',fetchImpl:async(url)=>{
+    assert.equal(url.searchParams.get('event'),'workflow_dispatch');
+    assert.equal(url.searchParams.get('branch'),'main');
+    assert.equal(url.searchParams.get('per_page'),'100');
+    assert.equal(url.searchParams.has('created'),false);
+    return response({total_count:0,workflow_runs:[]});
+  }});
+  await reader.runs(1,'main');
+});

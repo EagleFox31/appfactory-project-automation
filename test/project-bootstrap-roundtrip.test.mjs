@@ -108,8 +108,11 @@ test('integrated read-only observation, real Git/ZIP, REST collector and eligibi
     const reader=createBootstrapReader({repository:'example/repo',token:env.GITHUB_TOKEN,fetchImpl});
     const nowSeconds=Date.parse('2026-12-08T10:00:00Z')/1000;
     const collect=()=>collectBootstrapProof({reader,policy,context:identity,nowSeconds});
+    const callsBefore=state.restCalls;
     const verified=await collect();
     assert.equal(verified.reason,'verified-bootstrap-receipt');
+    // Count actual adapter HTTP requests; archive host is tracked separately.
+    assert.equal(state.restCalls-callsBefore,13);
     assert.equal(state.downloads,1);
     const decision=assessFastPath({optIn:true,eventName:'issues',action:'edited',bootstrapEnabled:true,liveIssueVerified:true,snapshotComplete:true,project:f.project,repository:{id:'R'},proof:verified.proof,configDigest:identity.configDigest,definitions:bootstrapFieldDefinitions(f.config,f.before.nodes),boardName:'AppFactory Board'});
     assert.equal(decision.decision,'item-sync-candidate');

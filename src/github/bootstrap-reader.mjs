@@ -91,7 +91,7 @@ export function createBootstrapReader({repository,token,fetchImpl=globalThis.fet
       return {blobSha:f.sha,digest:digest(bytes)};
     },
     workflow:path=>{if(!/^\.github\/workflows\/[a-zA-Z0-9_.-]+\.ya?ml$/.test(path??''))throw Error('invalid workflow');return request('/actions/workflows/'+encodeURIComponent(path.split('/').at(-1)));},
-    runs:(id,branch,since)=>request('/actions/workflows/'+checkId(id)+'/runs',{branch,event:'workflow_dispatch',created:'>='+since,per_page:100}),
+    runs:(id,branch)=>request('/actions/workflows/'+checkId(id)+'/runs',{branch,event:'workflow_dispatch',per_page:100}),
     run:id=>request('/actions/runs/'+checkId(id)),
     jobs:(id,attempt)=>request('/actions/runs/'+checkId(id)+'/attempts/'+checkId(attempt)+'/jobs',{per_page:100}),
     artifacts:id=>request('/actions/runs/'+checkId(id)+'/artifacts',{per_page:100}),

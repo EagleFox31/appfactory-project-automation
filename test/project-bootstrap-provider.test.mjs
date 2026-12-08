@@ -45,3 +45,34 @@ async function checks(verify){
  return {nominal:1,negative:mutations.length};
 }
 test('provider collection and race rejection with actual receipt verifier',()=>checks(verifyBootstrapReceipt));
+
+test('immutable reads deduplicate only matching revisions; mutable evidence is reread',async()=>{
+  for(const sameRevision of [true,false]){
+    const f=fixture(),counts={file:0,run:0,runs:0,branch:0};
+    if(sameRevision)f.state.branchSha=f.state.run.head_sha;
+    for(const name of Object.keys(counts)){
+      const read=f.reader[name];
+      f.reader[name]=async(...args)=>{counts[name]++;return read(...args);};
+    }
+    const result=await collectBootstrapProof(f);
+    if(!result.proof)throw Error(result.reason);
+    if(counts.file!==(sameRevision?2:4)||counts.run!==2||counts.runs!==2||counts.branch!==2)throw Error(JSON.stringify(counts));
+  }
+});
+test('old reruns and oversized history are refused',async()=>{
+  for(const mode of ['old-active','old-completed-later','too-many','old-attempt-changed']){
+    const f=fixture();
+    const old={...f.state.run,id:999,run_number:1,created_at:'2026-01-01T00:00:00Z',run_attempt:2};
+    let calls=0;
+    f.reader.runs=async(...args)=>{
+      if(args.length!==2)throw Error('freshness filter must not hide old runs');
+      calls++;
+      if(mode==='too-many')return {total_count:101,workflow_runs:[f.state.run]};
+      if(mode==='old-active')old.status='in_progress';
+      if(mode==='old-completed-later'||(mode==='old-attempt-changed'&&calls===2))old.updated_at='2026-12-08T09:30:00Z';
+      return {total_count:2,workflow_runs:[f.state.run,old]};
+    };
+    const result=await collectBootstrapProof(f);
+    if(result.proof)throw Error('unexpected accepted '+mode);
+  }
+});
