@@ -47,6 +47,9 @@ if (process.env.GITHUB_OUTPUT) {
 }
 
 async function resolveRange(options) {
+  if (Boolean(options.base) !== Boolean(options.head)) {
+    return { forceAll: true, reason: "incomplete-explicit-range" };
+  }
   if (options.base && options.head) {
     return {
       base: options.base,
@@ -92,6 +95,12 @@ function gitChangedFiles(base, head) {
   // Only immutable commit IDs authorize selective execution.
   if (![base, head].every(value => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value))) {
     return { files: [], reason: "unverified-diff-range" };
+  }
+  for (const sha of [base, head]) {
+    const kind = spawnSync("git", ["cat-file", "-t", sha], { cwd: process.cwd(), encoding: "utf8", maxBuffer: 1024 });
+    if (kind.error || kind.status !== 0 || kind.stdout.trim() !== "commit") {
+      return { files: [], reason: "unverified-diff-commit" };
+    }
   }
   // Disabling rename detection includes both the old and new paths as
   // separate changes. NUL framing preserves actual filenames.
