@@ -113,11 +113,11 @@ jobs:
           CHANGED: ${{ steps.impact.outputs.changed_files_count }}
           FALLBACK: ${{ steps.impact.outputs.fallback_applied }}
         run: |
+          set -euo pipefail
           {
-            echo "## AppFactory change impact"
-            echo
-            echo "- Changed files: `$CHANGED`"
-            echo "- Impacted surfaces: `$SURFACES`"
-            echo "- Required gates: `$GATES`"
-            echo "- Safe fallback applied: `$FALLBACK`"
+            printf '%s\n\n' '## AppFactory change impact'
+            printf '%s\n' "- Changed files: $CHANGED"
+            printf '%s\n' "- Impacted surfaces: $SURFACES"
+            printf '%s\n' "- Required gates: $GATES"
+            printf '%s\n' "- Safe fallback applied: $FALLBACK"
           } >> "$GITHUB_STEP_SUMMARY"
