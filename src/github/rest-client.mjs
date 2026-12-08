@@ -207,6 +207,11 @@ export function createGitHubRestClient({
       throw new Error('PR review collection incomplete.');
     },
 
+    getWorkflowAttemptJobs(repositoryFullName, id, attempt) {
+      if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(attempt) || attempt < 1) throw Error('Invalid workflow attempt.');
+      return request('GET', repositoryPath(repositoryFullName) + '/actions/runs/' + id + '/attempts/' + attempt + '/jobs', {query:{per_page:100}});
+    },
+
     getWorkflowRun(repositoryFullName, id) {
       if (!Number.isSafeInteger(id) || id < 1) throw new Error('Workflow run ID required.');
       return request('GET', repositoryPath(repositoryFullName) + '/actions/runs/' + id);
