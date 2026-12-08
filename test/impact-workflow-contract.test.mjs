@@ -53,3 +53,17 @@ test("checkout verification remains opt-in and passes through the reusable calle
   assert.match(workflow, /--verify-checkout "\$VERIFY_CHECKOUT"/);
   assert.match(workflow, /permissions:\n  contents: read/);
 });
+
+test("impact summary renders actual gate evidence literally", async () => {
+  const workflow = await readFile(".github/workflows/reusable-impact-analysis.yml", "utf8");
+  const block = workflow.split("      - name: Publish impact summary")[1];
+  assert.ok(block);
+  const script = block.split("        run: |\n")[1];
+  assert.ok(script);
+  assert.match(script, /set -euo pipefail/);
+  assert.ok(!script.includes(String.fromCharCode(96)), "summary must not evaluate Markdown delimiters");
+  assert.match(script, /printf '%s\\n' "- Required gates: \$GATES"/);
+  assert.match(script, /printf '%s\\n' "- Changed files: \$CHANGED"/);
+  assert.match(script, /printf '%s\\n' "- Impacted surfaces: \$SURFACES"/);
+  assert.match(script, /printf '%s\\n' "- Safe fallback applied: \$FALLBACK"/);
+});
