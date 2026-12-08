@@ -1,0 +1,45 @@
+name: FinOps shared qualification scheduler
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/reusable-shared-qualification-fixture.yml'
+      - '.github/workflows/reusable-shared-host-fixture.yml'
+      - '.github/workflows/finops-shared-scheduler.yml'
+permissions: {}
+jobs:
+  none:
+    uses: ./.github/workflows/reusable-shared-qualification-fixture.yml
+    with:
+      st06: false
+      dt01: false
+      reduced_linux: false
+  sql-only:
+    uses: ./.github/workflows/reusable-shared-qualification-fixture.yml
+    with:
+      st06: false
+      dt01: true
+      reduced_linux: false
+  full-only:
+    uses: ./.github/workflows/reusable-shared-qualification-fixture.yml
+    with:
+      st06: true
+      dt01: false
+      reduced_linux: false
+  full-overlap:
+    uses: ./.github/workflows/reusable-shared-qualification-fixture.yml
+    with:
+      st06: true
+      dt01: true
+      reduced_linux: false
+  reduced-only:
+    uses: ./.github/workflows/reusable-shared-qualification-fixture.yml
+    with:
+      st06: true
+      dt01: false
+      reduced_linux: true
+  reduced-overlap:
+    uses: ./.github/workflows/reusable-shared-qualification-fixture.yml
+    with:
+      st06: true
+      dt01: true
+      reduced_linux: true
