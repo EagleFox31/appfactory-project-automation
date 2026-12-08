@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: false
+      compact_validation:
+        description: Opt-in to inline authentication validation in the bootstrap and sync jobs. Default preserves the standalone validation runner.
+        required: false
+        type: boolean
+        default: false
       authentication:
         description: Credential source. Use token for PAT or broker-user for brokered authorization; github-app-user remains a compatible alias.
         required: false
@@ -82,7 +87,7 @@ jobs:
         run: node .appfactory/src/issue-reconciliation-report.mjs
 
   validate:
-    if: ${{ !inputs.report_only }}
+    if: ${{ !inputs.report_only && (!inputs.compact_validation || (inputs.authentication != 'token' && inputs.authentication != 'github-app-user' && inputs.authentication != 'broker-user')) }}
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: 2
     permissions: {}
@@ -122,7 +127,7 @@ jobs:
           esac
 
   bootstrap-token:
-    if: ${{ inputs.authentication == 'token' }}
+    if: ${{ !cancelled() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) }}
     needs: validate
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: 10
@@ -134,6 +139,33 @@ jobs:
       issues: read
       pull-requests: read
     steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
       - name: Checkout trusted default branch
         uses: actions/checkout@v4
         with:
@@ -158,7 +190,7 @@ jobs:
           execution-mode: bootstrap
 
   sync-token:
-    if: ${{ always() && inputs.authentication == 'token' && needs.validate.result == 'success' && (needs.bootstrap-token.result == 'success' || needs.bootstrap-token.result == 'cancelled') }}
+    if: ${{ always() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.bootstrap-token.result == 'success' || needs.bootstrap-token.result == 'cancelled') }}
     needs:
       - validate
       - bootstrap-token
@@ -169,6 +201,33 @@ jobs:
       issues: read
       pull-requests: read
     steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
       - name: Checkout trusted default branch
         uses: actions/checkout@v4
         with:
@@ -193,7 +252,7 @@ jobs:
           execution-mode: sync
 
   bootstrap-github-app-user:
-    if: ${{ inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user' }}
+    if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) }}
     needs: validate
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: 10
@@ -206,6 +265,33 @@ jobs:
       pull-requests: read
       id-token: write
     steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
       - name: Checkout trusted default branch
         uses: actions/checkout@v4
         with:
@@ -231,7 +317,7 @@ jobs:
           execution-mode: bootstrap
 
   sync-github-app-user:
-    if: ${{ always() && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && needs.validate.result == 'success' && (needs.bootstrap-github-app-user.result == 'success' || needs.bootstrap-github-app-user.result == 'cancelled') }}
+    if: ${{ always() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.bootstrap-github-app-user.result == 'success' || needs.bootstrap-github-app-user.result == 'cancelled') }}
     needs:
       - validate
       - bootstrap-github-app-user
@@ -243,6 +329,33 @@ jobs:
       pull-requests: read
       id-token: write
     steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
       - name: Checkout trusted default branch
         uses: actions/checkout@v4
         with:
