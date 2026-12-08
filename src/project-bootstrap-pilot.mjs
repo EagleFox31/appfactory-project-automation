@@ -19,7 +19,7 @@ export function assertPilotScope({config,env,manualIssueNumber,executionMode,gov
   if(!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(env.GITHUB_REPOSITORY??'')||!/^refs\/heads\/[a-zA-Z0-9_.\/-]+$/.test(env.GITHUB_REF??'')||!sha(env.GITHUB_SHA)||env.GITHUB_WORKFLOW_SHA!==env.GITHUB_SHA||env.GITHUB_WORKFLOW_REF!==env.GITHUB_REPOSITORY+'/'+workflowPath+'@'+env.GITHUB_REF)throw Error('unexpected pilot workflow identity');
   for(const key of ['GITHUB_REPOSITORY_ID','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT'])if(!/^[1-9]\d*$/.test(env[key]??'')||!positive(Number(env[key])))throw Error('invalid runner identity');
 }
-export async function pilotIdentity({env,consumerRoot,runtimeRoot,configFile}){
+export async function pilotIdentity({env,consumerRoot,runtimeRoot,configFile,fetchImpl=globalThis.fetch}){
   const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',timeout:10000,maxBuffer:65536}).trim();
   const consumer=await realpath(consumerRoot),runtime=await realpath(runtimeRoot);
   if(await realpath(git(consumer,'rev-parse','--show-toplevel'))!==consumer||await realpath(git(runtime,'rev-parse','--show-toplevel'))!==runtime||consumer===runtime)throw Error('distinct trusted checkouts required');
@@ -29,7 +29,7 @@ export async function pilotIdentity({env,consumerRoot,runtimeRoot,configFile}){
   const bytes=await readFile(configFile);
   if(bytes.length>65536)throw Error('configuration exceeds limit');
   const configDigest=hash(bytes);
-  const reader=createBootstrapReader({repository:env.GITHUB_REPOSITORY,token:env.GITHUB_TOKEN});
+  const reader=createBootstrapReader({repository:env.GITHUB_REPOSITORY,token:env.GITHUB_TOKEN,fetchImpl});
   const repo=await reader.repository();
   if(repo.id!==Number(env.GITHUB_REPOSITORY_ID)||!textId(repo.node_id)||env.GITHUB_REF!=='refs/heads/'+repo.default_branch)throw Error('repository or default branch mismatch');
   const remoteConfig=await reader.file(configPath,env.GITHUB_SHA),workflow=await reader.file(workflowPath,env.GITHUB_SHA);

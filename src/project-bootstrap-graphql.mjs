@@ -37,6 +37,9 @@ const projectQueries = Object.freeze({
 });
 const valuesQuery='query BootstrapValues($id:ID!,$after:String){node(id:$id){... on ProjectV2Item{id project{id} content{__typename ... on Issue{id}} fieldValues(first:100,after:$after){totalCount nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue{id optionId field{... on ProjectV2SingleSelectField{id}}} ... on ProjectV2ItemFieldDateValue{id} ... on ProjectV2ItemFieldIterationValue{id} ... on ProjectV2ItemFieldNumberValue{id} ... on ProjectV2ItemFieldTextValue{id} ... on ProjectV2ItemFieldLabelValue{id} ... on ProjectV2ItemFieldMilestoneValue{id} ... on ProjectV2ItemFieldPullRequestValue{id} ... on ProjectV2ItemFieldRepositoryValue{id} ... on ProjectV2ItemFieldReviewerValue{id} ... on ProjectV2ItemFieldUserValue{id}} pageInfo{hasNextPage endCursor}}}}}';
 
+// Exact documents, not arbitrary caller-provided GraphQL text.
+export const BOOTSTRAP_READ_QUERIES=Object.freeze([issuesQuery,...Object.values(projectQueries),valuesQuery]);
+
 export function createBootstrapGraphqlReader({graphql,owner,name,repositoryNodeId,projectId}={}){
   if(typeof graphql!=='function'||![owner,name,repositoryNodeId,projectId].every(validId))throw Error('invalid readback identity');
   async function projectConnection(key,limit){
