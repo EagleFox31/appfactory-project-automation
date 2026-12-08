@@ -95,7 +95,7 @@ for (const path of callerPaths) {
 }
 test('all reusable Project automation jobs resolve the configurable runner', () => {
   const runners = reusable.match(/^    runs-on:.*$/gm) || [];
-  assert.equal(runners.length, 6);
+  assert.equal(runners.length, 8);
   for (const runner of runners) assert.equal(runner.trim(), 'runs-on: ${{ fromJSON(inputs.runs_on) }}');
 });
 

@@ -1,5 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {createBootstrapReader} from './github/bootstrap-reader.mjs';
+import {collectBootstrapProof} from './project-bootstrap-provider.mjs';
+import {runEditedFastPath} from './project-fast-sync.mjs';
 import { fileURLToPath } from 'node:url';
 import {createBootstrapGraphqlReader} from './project-bootstrap-graphql.mjs';
 import {assertPilotScope,pilotIdentity,runBootstrapReceiptPilot,emitPilotReceipt} from './project-bootstrap-pilot.mjs';
@@ -36,6 +41,7 @@ const governanceMode = normalizeGovernanceMode(readActionInput('governance-mode'
 const configPath = path.resolve(readActionInput('config-path') || '.github/project-config.json');
 const executionMode = readActionInput('execution-mode') || 'auto';
 const receiptPilot = readActionInput('bootstrap-receipt-pilot') || 'false';
+const fastPathOnly = readActionInput('fast-path-only') || 'false';
 const manualIssueNumber = parseIssueNumber(readActionInput('issue-number') || process.env.MANUAL_ISSUE_NUMBER);
 const repositoryFullName = process.env.GITHUB_REPOSITORY;
 const rawEventName = process.env.GITHUB_EVENT_NAME;
@@ -70,6 +76,8 @@ const event = eventPath && fs.existsSync(eventPath)
 const [repositoryOwner, repositoryName] = repositoryFullName.split('/');
 if (!['true','false'].includes(receiptPilot)) throw Error('Invalid bootstrap-receipt-pilot input');
 if (receiptPilot === 'true') assertPilotScope({config,env:process.env,manualIssueNumber,executionMode,governanceMode});
+if(!['true','false'].includes(fastPathOnly))throw Error('invalid fast-path-only input');
+if(fastPathOnly==='true'&&(receiptPilot==='true'||governanceMode!=='off'||executionMode!=='sync'||manualIssueNumber))throw Error('fast path requires ordinary item-only mode');
 
 async function graphql(query, variables = {}) {
   const response = await fetch('https://api.github.com/graphql', {
@@ -738,6 +746,11 @@ function projectBootstrapComplete(project, repository) {
 
 async function schemaIssuesForCurrentEvent() {
   if (eventName === 'issues') {
+    if(config.project.fastPath===true&&event.action==='edited'&&event.issue?.number){
+      const live=await loadIssue(event.issue.number);
+      if(live.id!==event.issue.node_id)throw Error('edited issue identity mismatch');
+      return [live];
+    }
     return event.issue ? [event.issue] : [];
   }
 
@@ -753,8 +766,13 @@ async function schemaIssuesForCurrentEvent() {
 }
 
 async function handleIssueEvent(project, { reconcileSchema = true } = {}) {
-  const issue = event.issue;
+  let issue = event.issue;
   if (!issue?.node_id) throw new Error('Issue event does not contain issue.node_id.');
+  if(config.project.fastPath===true&&event.action==='edited'){
+    const live=await loadIssue(issue.number);
+    if(live.id!==issue.node_id)throw Error('edited issue identity mismatch');
+    issue={...live,node_id:live.id};
+  }
 
   if (reconcileSchema && isBootstrapEnabled(config)) await ensureProjectSchema(project, [issue]);
   const { itemId } = await ensureProjectItem(project.id, issue.node_id);
@@ -846,7 +864,53 @@ async function runProjectBootstrapPhase() {
   console.log(`Serialized bootstrap reconciliation complete for Project #${project.number}: ${project.title}`);
 }
 
+async function runFastPathOnly(){
+  const output=decision=>fs.appendFileSync(process.env.GITHUB_OUTPUT,'fast-path-result='+decision+'\n');
+  if(!process.env.GITHUB_OUTPUT)throw Error('missing workflow output');
+  let result={decision:'fallback',reason:'not-eligible'};
+  try{
+    if(config.project.fastPath!==true||eventName!=='issues'||event.action!=='edited'||!event.issue?.node_id)throw Error('not eligible');
+    const policy=config.project.fastPathProof;
+    if(!policy||policy.receiptKind!=='read-only-observation'||policy.workflowPath!=='.github/workflows/bootstrap-proof.yml'||policy.configPath!=='.github/project-config.json'||configPath!==path.resolve(policy.configPath))throw Error('reviewed observation policy required');
+    const actualRuntime=execFileSync('git',['rev-parse','HEAD'],{cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',timeout:10000}).trim();
+    if(!/^[a-f0-9]{40}$/.test(process.env.APPFACTORY_EXPECTED_RUNTIME??'')||actualRuntime!==process.env.APPFACTORY_EXPECTED_RUNTIME)throw Error('immutable runtime required');
+    const configDigest=createHash('sha256').update(fs.readFileSync(configPath)).digest('hex');
+    const rest=createBootstrapReader({repository:repositoryFullName,token:process.env.GITHUB_TOKEN});
+    const repo=await rest.repository();
+    const context=await loadProjectContext();
+    const inventory=context.owner.projectsV2;
+    if(!Array.isArray(inventory?.nodes)||inventory.totalCount!==inventory.nodes.length||inventory.pageInfo?.hasNextPage!==false)throw Error('incomplete project inventory');
+    const matches=inventory.nodes.filter(p=>p.title===config.project.title);
+    if(matches.length!==1||context.repository.id!==repo.node_id||repo.id!==Number(process.env.GITHUB_REPOSITORY_ID)||repo.default_branch!==policy.defaultBranch)throw Error('project identity mismatch');
+    const projectId=matches[0].id;
+    const reader=createBootstrapGraphqlReader({graphql,owner:repositoryOwner,name:repositoryName,repositoryNodeId:repo.node_id,projectId});
+    const recheckConfig=async()=>{
+      const b=await rest.branch(policy.defaultBranch);
+      const f=await rest.file(policy.configPath,b.commit.sha);
+      return f.digest===configDigest;
+    };
+    result=await runEditedFastPath({config,eventName,event,repository:{id:repo.node_id},projectId,configDigest,
+      collectProof:()=>collectBootstrapProof({reader:rest,policy,context:{repositoryId:repo.id,repositoryNodeId:repo.node_id,projectId,configDigest},nowSeconds:Math.floor(Date.now()/1000)}),
+      readIssue:async number=>{
+        const d=await graphql('query FastLiveIssue($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){id issue(number:$number){id number title body state updatedAt}}}',{owner:repositoryOwner,name:repositoryName,number});
+        if(d?.repository?.id!==repo.node_id)throw Error('repository changed');
+        return d.repository.issue;
+      },
+      readProject:reader.readProject,readItems:reader.readItems,recheckConfig,
+      writeField:async variables=>{
+        const d=await graphql('mutation SetProjectField($projectId:ID!,$itemId:ID!,$fieldId:ID!,$optionId:String!){updateProjectV2ItemFieldValue(input:{projectId:$projectId,itemId:$itemId,fieldId:$fieldId,value:{singleSelectOptionId:$optionId}}){projectV2Item{id}}}',variables);
+        if(d?.updateProjectV2ItemFieldValue?.projectV2Item?.id!==variables.itemId)throw Error('field write not acknowledged');
+      }});
+  }catch{/* No eligible proof: continue through the serialized fallback. */}
+  output(result.decision);
+  console.log('Project edited fast path: '+result.decision+' ('+result.reason+')');
+}
+
 async function runProjectSyncPhase() {
+  if(fastPathOnly==='true'){
+    await runFastPathOnly();
+    return;
+  }
   const resolution = await resolveProject({
     allowCreate: false,
     waitForExisting: isBootstrapEnabled(config)
