@@ -145,3 +145,33 @@ test("configuration rejects dependency cycles", () => {
     /dependency cycle/
   );
 });
+
+ // FinOps shadow model only: no active consumer or required-check changes.
+ // Exact reviewed documentation paths; every other path keeps all existing gates.
+const consumerReadmeModels = [
+  {name:"Commerce Factory", gates:["validate","visual-qa"]},
+  {name:"Payment Orchestrator", gates:["validate","postgres-contract","worker-image","cloudflare-probe-build"]}
+];
+const historicalReadmeMigration = [".appfactory/readme-contract.json",".github/workflows/readme-quality.yml","README.md"];
+function consumerReadmeModel(gates) {
+  return {version:1,fallback:"all",ignorePaths:["README.md",".appfactory/readme-contract.json"],
+    surfaces:{qualification:{paths:[".github/**","package.json","package-lock.json"],gates}}};
+}
+for (const {name,gates} of consumerReadmeModels) {
+  test(`${name}: historical README migration with caller policy edit retains all gates`,()=>{
+    const r=analyzeImpact(consumerReadmeModel(gates),historicalReadmeMigration);
+    assert.deepEqual(r.gates,gates);
+    assert.equal(r.fallbackApplied,false);
+  });
+  test(`${name}: subsequent exact README-only shadow case has no product gates`,()=>{
+    const r=analyzeImpact(consumerReadmeModel(gates),["README.md",".appfactory/readme-contract.json"]);
+    assert.deepEqual(r.gates,[]);
+    assert.equal(r.fallbackApplied,false);
+  });
+  test(`${name}: mixed changes, incomplete inventory and unknown surfaces keep all gates`,()=>{
+    for(const files of [[],...["src/index.ts","backend/package.json","Dockerfile.worker","wrangler.payment-probe.jsonc",
+      ".github/workflows/ci.yml",".github/appfactory-impact.json","package-lock.json","future/new-file"].map(p=>["README.md",p])]) {
+      assert.deepEqual(analyzeImpact(consumerReadmeModel(gates),files).gates,gates);
+    }
+  });
+}
