@@ -46,3 +46,10 @@ test("impact-aware examples keep policy declarative", async () => {
   assert.ok(workflow.includes("reusable-impact-analysis.yml"));
   assert.ok(workflow.includes("fromJSON(needs.impact.outputs.gates)"));
 });
+
+test("checkout verification remains opt-in and passes through the reusable caller", async () => {
+  const workflow = await readFile(".github/workflows/reusable-impact-analysis.yml", "utf8");
+  assert.match(workflow, /verify_checkout:[\s\S]*?default: false\s+type: boolean/);
+  assert.match(workflow, /--verify-checkout "\$VERIFY_CHECKOUT"/);
+  assert.match(workflow, /permissions:\n  contents: read/);
+});
