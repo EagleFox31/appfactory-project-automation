@@ -14,8 +14,10 @@ if (!["auto", "all"].includes(mode)) {
 }
 
 const config = JSON.parse(await readFile(configPath, "utf8"));
-const range = mode === "all" ? { forceAll: true, reason: "explicit-full-run" } : await resolveRange(args);
-const changedFiles = range.forceAll ? [] : gitChangedFiles(range.base, range.head);
+let range = mode === "all" ? { forceAll: true, reason: "explicit-full-run" } : await resolveRange(args);
+const inventory = range.forceAll ? { files: [] } : gitChangedFiles(range.base, range.head);
+if (inventory.reason) range = { forceAll: true, reason: inventory.reason };
+const changedFiles = inventory.files;
 const effectiveConfig = range.forceAll ? { ...config, fallback: "all" } : config;
 const analysis = analyzeImpact(effectiveConfig, changedFiles);
 
@@ -87,22 +89,37 @@ async function resolveRange(options) {
 }
 
 function gitChangedFiles(base, head) {
+  // Only immutable commit IDs authorize selective execution.
+  if (![base, head].every(value => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value))) {
+    return { files: [], reason: "unverified-diff-range" };
+  }
+  // Disabling rename detection includes both the old and new paths as
+  // separate changes. NUL framing preserves actual filenames.
   const result = spawnSync(
     "git",
-    ["diff", "--name-only", "--diff-filter=ACMRD", base, head],
-    { cwd: process.cwd(), encoding: "utf8" }
+    ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+      "--no-textconv", "--ignore-submodules=none", base, head, "--"],
+    { cwd: process.cwd(), maxBuffer: 8 * 1024 * 1024 }
   );
-
-  if (result.status !== 0) {
-    throw new Error(
-      `git diff failed for ${base}..${head}: ${result.stderr || result.stdout}`
-    );
+  if (result.error || result.status !== 0 || !Buffer.isBuffer(result.stdout)) {
+    return { files: [], reason: "diff-unavailable" };
   }
-
-  return result.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  if (result.stdout.length === 0) return { files: [] };
+  if (result.stdout.at(-1) !== 0) return { files: [], reason: "diff-incomplete" };
+  let decoded;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.stdout);
+  } catch {
+    return { files: [], reason: "diff-path-encoding-uncertain" };
+  }
+  const files = decoded.slice(0, -1).split("\0");
+  // The shared matcher normalizes paths; use a full run if normalization
+  // might alter the identity of a path returned by Git.
+  if (files.some(file => !file || file !== file.trim() || /[\u0000-\u001f\u007f\\]/u.test(file)
+    || file.startsWith("/") || file.startsWith("./"))) {
+    return { files: [], reason: "diff-path-normalization-uncertain" };
+  }
+  return { files };
 }
 
 function parseArgs(argv) {
