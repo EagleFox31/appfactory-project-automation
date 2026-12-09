@@ -1,0 +1,20 @@
+name: AppFactory exact impact terminal
+description: Verify selected gates and actual direct dependency outcomes in the existing terminal job.
+inputs:
+  needs_json:
+    description: Complete direct needs context from the caller.
+    required: true
+  policy_json:
+    description: Reviewed direct-impact gate-to-job policy.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify actual terminal outcomes
+      shell: bash
+      env:
+        NEEDS: ${{ inputs.needs_json }}
+        TERMINAL_POLICY: ${{ inputs.policy_json }}
+      run: |
+        set -euo pipefail
+        node "$GITHUB_ACTION_PATH/../../scripts/impact/verify-terminal.mjs"
