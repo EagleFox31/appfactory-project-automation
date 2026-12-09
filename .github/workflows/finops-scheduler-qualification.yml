@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/reusable-project-automation.yml'
+      - '.github/workflows/reusable-project-automation-fast-path.yml'
       - '.github/workflows/reusable-project-routing-fixture.yml'
       - '.github/workflows/finops-scheduler-qualification.yml'
 permissions: {}

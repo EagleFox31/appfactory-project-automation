@@ -99,7 +99,7 @@ test('12 independent edited issues converge without status or cross-item writes'
     assert.equal(s.state.items.nodes[0].fieldValues.nodes.find(x=>x.field.id===s.statusField).optionId,s.statusId);
   }
 });
-const workflow=fs.readFileSync(new URL('../.github/workflows/reusable-project-automation.yml',import.meta.url),'utf8');
+const workflow=fs.readFileSync(new URL('../.github/workflows/reusable-project-automation-fast-path.yml',import.meta.url),'utf8');
 const index=fs.readFileSync(new URL('../src/index.mjs',import.meta.url),'utf8');
 function job(name){
   const start=workflow.indexOf('  '+name+':\n');assert.ok(start>=0);

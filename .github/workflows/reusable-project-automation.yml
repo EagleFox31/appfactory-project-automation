@@ -8,11 +8,6 @@ on:
         required: false
         type: boolean
         default: false
-      edited_fast_path:
-        description: Experimental opt-in for existing edited issues with verified observation. Requires compact_validation and explicit repository policy.
-        required: false
-        type: boolean
-        default: false
       compact_validation:
         description: Opt-in to inline authentication validation in the bootstrap and sync jobs. Default preserves the standalone validation runner.
         required: false
@@ -131,80 +126,9 @@ jobs:
               ;;
           esac
 
-  fast-token:
-    if: ${{ !cancelled() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}
-    needs: validate
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
-    timeout-minutes: 10
-    outputs:
-      result: ${{ steps.fast.outputs.fast-path-result }}
-    permissions:
-      contents: read
-      actions: read
-      issues: read
-      pull-requests: read
-    steps:
-      - name: Validate Project authentication inline
-        if: ${{ inputs.compact_validation }}
-        shell: bash
-        env:
-          AUTHENTICATION: ${{ inputs.authentication }}
-          BROKER_URL: ${{ inputs.broker_url }}
-          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
-        run: |
-          case "$AUTHENTICATION" in
-            token)
-              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
-                echo '::error::Invalid token-mode Project authentication.'
-                exit 1
-              fi
-              ;;
-            github-app-user|broker-user)
-              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
-                echo '::error::Invalid broker-mode Project authentication.'
-                exit 1
-              fi
-              ;;
-            *)
-              echo '::error::Invalid Project authentication mode.'
-              exit 1
-              ;;
-          esac
-
-      - name: Checkout trusted default branch
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-
-      - name: Checkout AppFactory runtime
-        uses: actions/checkout@v4
-        with:
-          repository: EagleFox31/appfactory-project-automation
-          ref: ${{ inputs.appfactory_ref }}
-          path: .appfactory
-          persist-credentials: false
-
-      - name: Attempt existing edited issue fast path
-        id: fast
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          APPFACTORY_EXPECTED_RUNTIME: ${{ inputs.appfactory_ref }}
-        uses: ./.appfactory
-        with:
-          token: ${{ secrets.project_token }}
-          project-authentication: token
-          config-path: ${{ inputs.config_path }}
-          issue-number: ${{ inputs.issue_number }}
-          execution-mode: sync
-          fast-path-only: 'true'
-
-
   bootstrap-token:
-    if: ${{ !cancelled() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.fast-token.result == 'skipped' || (needs.fast-token.result == 'success' && needs.fast-token.outputs.result != 'done')) }}
-    needs:
-      - validate
-      - fast-token
+    if: ${{ !cancelled() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) }}
+    needs: validate
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: 10
     concurrency:
@@ -327,82 +251,9 @@ jobs:
           issue-number: ${{ inputs.issue_number }}
           execution-mode: sync
 
-  fast-github-app-user:
-    if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}
-    needs: validate
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
-    timeout-minutes: 10
-    outputs:
-      result: ${{ steps.fast.outputs.fast-path-result }}
-    permissions:
-      contents: read
-      actions: read
-      issues: read
-      pull-requests: read
-      id-token: write
-    steps:
-      - name: Validate Project authentication inline
-        if: ${{ inputs.compact_validation }}
-        shell: bash
-        env:
-          AUTHENTICATION: ${{ inputs.authentication }}
-          BROKER_URL: ${{ inputs.broker_url }}
-          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
-        run: |
-          case "$AUTHENTICATION" in
-            token)
-              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
-                echo '::error::Invalid token-mode Project authentication.'
-                exit 1
-              fi
-              ;;
-            github-app-user|broker-user)
-              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
-                echo '::error::Invalid broker-mode Project authentication.'
-                exit 1
-              fi
-              ;;
-            *)
-              echo '::error::Invalid Project authentication mode.'
-              exit 1
-              ;;
-          esac
-
-      - name: Checkout trusted default branch
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-
-      - name: Checkout AppFactory runtime
-        uses: actions/checkout@v4
-        with:
-          repository: EagleFox31/appfactory-project-automation
-          ref: ${{ inputs.appfactory_ref }}
-          path: .appfactory
-          persist-credentials: false
-
-      - name: Attempt existing edited issue fast path
-        id: fast
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          APPFACTORY_EXPECTED_RUNTIME: ${{ inputs.appfactory_ref }}
-        uses: ./.appfactory
-        with:
-          project-authentication: github-app-user
-          project-token-broker-url: ${{ inputs.broker_url }}
-          project-token-broker-audience: ${{ inputs.broker_audience }}
-          config-path: ${{ inputs.config_path }}
-          issue-number: ${{ inputs.issue_number }}
-          execution-mode: sync
-          fast-path-only: 'true'
-
-
   bootstrap-github-app-user:
-    if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.fast-github-app-user.result == 'skipped' || (needs.fast-github-app-user.result == 'success' && needs.fast-github-app-user.outputs.result != 'done')) }}
-    needs:
-      - validate
-      - fast-github-app-user
+    if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) }}
+    needs: validate
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: 10
     concurrency:

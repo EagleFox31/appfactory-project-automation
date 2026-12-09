@@ -1,0 +1,530 @@
+name: Reusable Project automation (experimental Fast Path)
+
+on:
+  workflow_call:
+    inputs:
+      report_only:
+        description: Scan issues and merged PRs without modifying GitHub Projects or issues.
+        required: false
+        type: boolean
+        default: false
+      edited_fast_path:
+        description: Experimental opt-in for existing edited issues with verified observation. Requires compact_validation and explicit repository policy.
+        required: false
+        type: boolean
+        default: false
+      compact_validation:
+        description: Opt-in to inline authentication validation in the bootstrap and sync jobs. Default preserves the standalone validation runner.
+        required: false
+        type: boolean
+        default: false
+      authentication:
+        description: Credential source. Use token for PAT or broker-user for brokered authorization; github-app-user remains a compatible alias.
+        required: false
+        type: string
+        default: token
+      broker_url:
+        description: HTTPS endpoint that exchanges a GitHub Actions OIDC proof for a short-lived GitHub App user token.
+        required: false
+        type: string
+        default: ''
+      broker_audience:
+        description: Audience enforced by the AppFactory token broker.
+        required: false
+        type: string
+        default: appfactory-project-automation
+      config_path:
+        description: Path to the consumer repository Project configuration.
+        required: false
+        type: string
+        default: .github/project-config.json
+      issue_number:
+        description: Optional Issue number for a manual resync.
+        required: false
+        type: string
+        default: ''
+      appfactory_ref:
+        description: AppFactory tag or immutable commit to execute. Keep v1 after release.
+        required: false
+        type: string
+        default: v1
+      runs_on:
+        description: JSON runner selector for every job (a label string or a label array), for consumers that cannot use GitHub-hosted runners. Defaults to ubuntu-latest.
+        required: false
+        type: string
+        default: '"ubuntu-latest"'
+    secrets:
+      project_token:
+        description: Existing Projects-capable PAT. Required only when authentication is token.
+        required: false
+
+concurrency:
+  # GitHub keeps at most one running and one pending run per concurrency group.
+  # A repository-wide group can therefore drop intermediate Issue events during
+  # backlog bursts. Scope the lane to the affected Issue/PR; repeated events for
+  # the same item remain convergent while independent items cannot cancel each other.
+  group: project-automation-${{ github.repository }}-${{ inputs.issue_number || github.event.issue.number || github.event.pull_request.number || 'bootstrap' }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: ${{ inputs.report_only }}
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Read-only issue evidence report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .appfactory/src/issue-reconciliation-report.mjs
+
+  validate:
+    if: ${{ !inputs.report_only && (!inputs.compact_validation || (inputs.authentication != 'token' && inputs.authentication != 'github-app-user' && inputs.authentication != 'broker-user')) }}
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Validate Project authentication
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          PROJECT_TOKEN: ${{ secrets.project_token }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ -z "$PROJECT_TOKEN" ]]; then
+                echo '::error title=Missing Project token::authentication=token requires the project_token secret.'
+                exit 1
+              fi
+              if [[ -n "$BROKER_URL" ]]; then
+                echo '::error title=Mixed Project authentication::broker_url must be empty when authentication=token.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ -z "$BROKER_URL" ]]; then
+                echo '::error title=Missing token broker::authentication=github-app-user requires broker_url.'
+                exit 1
+              fi
+              if [[ -n "$PROJECT_TOKEN" ]]; then
+                echo '::error title=Mixed Project authentication::project_token must be empty when authentication=github-app-user.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error title=Invalid authentication mode::Expected token or github-app-user (alias broker-user), received $AUTHENTICATION."
+              exit 1
+              ;;
+          esac
+
+  fast-token:
+    if: ${{ !cancelled() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}
+    needs: validate
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    outputs:
+      result: ${{ steps.fast.outputs.fast-path-result }}
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout trusted default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+
+      - name: Attempt existing edited issue fast path
+        id: fast
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          APPFACTORY_EXPECTED_RUNTIME: ${{ inputs.appfactory_ref }}
+        uses: ./.appfactory
+        with:
+          token: ${{ secrets.project_token }}
+          project-authentication: token
+          config-path: ${{ inputs.config_path }}
+          issue-number: ${{ inputs.issue_number }}
+          execution-mode: sync
+          fast-path-only: 'true'
+
+
+  bootstrap-token:
+    if: ${{ !cancelled() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.fast-token.result == 'skipped' || (needs.fast-token.result == 'success' && needs.fast-token.outputs.result != 'done')) }}
+    needs:
+      - validate
+      - fast-token
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    concurrency:
+      group: project-bootstrap-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout trusted default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+
+      - name: Reconcile shared Project bootstrap state
+        uses: ./.appfactory
+        with:
+          token: ${{ secrets.project_token }}
+          project-authentication: token
+          config-path: ${{ inputs.config_path }}
+          issue-number: ${{ inputs.issue_number }}
+          execution-mode: bootstrap
+
+  sync-token:
+    if: ${{ always() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.bootstrap-token.result == 'success' || needs.bootstrap-token.result == 'cancelled') }}
+    needs:
+      - validate
+      - bootstrap-token
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout trusted default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+
+      - name: Synchronize GitHub Project item
+        uses: ./.appfactory
+        with:
+          token: ${{ secrets.project_token }}
+          project-authentication: token
+          config-path: ${{ inputs.config_path }}
+          issue-number: ${{ inputs.issue_number }}
+          execution-mode: sync
+
+  fast-github-app-user:
+    if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}
+    needs: validate
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    outputs:
+      result: ${{ steps.fast.outputs.fast-path-result }}
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout trusted default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+
+      - name: Attempt existing edited issue fast path
+        id: fast
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          APPFACTORY_EXPECTED_RUNTIME: ${{ inputs.appfactory_ref }}
+        uses: ./.appfactory
+        with:
+          project-authentication: github-app-user
+          project-token-broker-url: ${{ inputs.broker_url }}
+          project-token-broker-audience: ${{ inputs.broker_audience }}
+          config-path: ${{ inputs.config_path }}
+          issue-number: ${{ inputs.issue_number }}
+          execution-mode: sync
+          fast-path-only: 'true'
+
+
+  bootstrap-github-app-user:
+    if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.fast-github-app-user.result == 'skipped' || (needs.fast-github-app-user.result == 'success' && needs.fast-github-app-user.outputs.result != 'done')) }}
+    needs:
+      - validate
+      - fast-github-app-user
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    concurrency:
+      group: project-bootstrap-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout trusted default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+
+      - name: Reconcile shared Project bootstrap state
+        uses: ./.appfactory
+        with:
+          project-authentication: github-app-user
+          project-token-broker-url: ${{ inputs.broker_url }}
+          project-token-broker-audience: ${{ inputs.broker_audience }}
+          config-path: ${{ inputs.config_path }}
+          issue-number: ${{ inputs.issue_number }}
+          execution-mode: bootstrap
+
+  sync-github-app-user:
+    if: ${{ always() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.bootstrap-github-app-user.result == 'success' || needs.bootstrap-github-app-user.result == 'cancelled') }}
+    needs:
+      - validate
+      - bootstrap-github-app-user
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - name: Validate Project authentication inline
+        if: ${{ inputs.compact_validation }}
+        shell: bash
+        env:
+          AUTHENTICATION: ${{ inputs.authentication }}
+          BROKER_URL: ${{ inputs.broker_url }}
+          HAS_PROJECT_TOKEN: ${{ secrets.project_token != '' }}
+        run: |
+          case "$AUTHENTICATION" in
+            token)
+              if [[ "$HAS_PROJECT_TOKEN" != 'true' || -n "$BROKER_URL" ]]; then
+                echo '::error::Invalid token-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            github-app-user|broker-user)
+              if [[ "$HAS_PROJECT_TOKEN" != 'false' || -z "$BROKER_URL" ]]; then
+                echo '::error::Invalid broker-mode Project authentication.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Invalid Project authentication mode.'
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout trusted default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout AppFactory runtime
+        uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: ${{ inputs.appfactory_ref }}
+          path: .appfactory
+          persist-credentials: false
+
+      - name: Synchronize GitHub Project item
+        uses: ./.appfactory
+        with:
+          project-authentication: github-app-user
+          project-token-broker-url: ${{ inputs.broker_url }}
+          project-token-broker-audience: ${{ inputs.broker_audience }}
+          config-path: ${{ inputs.config_path }}
+          issue-number: ${{ inputs.issue_number }}
+          execution-mode: sync

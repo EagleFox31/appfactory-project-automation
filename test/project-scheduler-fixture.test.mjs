@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const read=name=>fs.readFileSync(new URL('../.github/workflows/'+name,import.meta.url),'utf8');
-const source=read('reusable-project-automation.yml');
+const source=read('reusable-project-automation-fast-path.yml');
 const fixture=read('reusable-project-routing-fixture.yml');
 const caller=read('finops-scheduler-qualification.yml');
 const names=['report','validate','fast-token','bootstrap-token','sync-token','fast-github-app-user','bootstrap-github-app-user','sync-github-app-user'];
