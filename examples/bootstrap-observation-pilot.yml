@@ -1,0 +1,41 @@
+# REVIEW REQUIRED: replace RUNTIME_SHA with an immutable reviewed 40-hex commit.
+# Copy into an explicitly authorized disposable consumer as .github/workflows/bootstrap-proof.yml.
+# Do not install on a mature project or schedule automatically before qualification.
+name: Bootstrap observation pilot
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: project-bootstrap-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    name: bootstrap
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: RUNTIME_SHA
+          path: .appfactory-runtime
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Observe existing Project
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROJECT_READ_TOKEN: ${{ secrets.PROJECT_READ_TOKEN }}
+        run: node .appfactory-runtime/scripts/observe-project-bootstrap.mjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: appfactory-bootstrap-proof-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bootstrap-receipt.json
+          retention-days: 7
+          if-no-files-found: error

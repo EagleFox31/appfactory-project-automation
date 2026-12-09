@@ -115,3 +115,14 @@ test('read-only reconciliation uses repository read permissions and skips Projec
     assert.match(workflowJob(job), /needs:/);
   }
 });
+
+
+test('experimental fast path cannot expand permissions of legacy reusable callers', () => {
+  const experimental = fs.readFileSync(new URL('.github/workflows/reusable-project-automation-fast-path.yml', root), 'utf8');
+  assert.doesNotMatch(reusable, /actions: read|edited_fast_path:|^  fast-token:|^  fast-github-app-user:/m);
+  assert.match(experimental, /edited_fast_path:[\s\S]*?default: false/);
+  assert.match(experimental, /actions: read/);
+  const runners = experimental.match(/^    runs-on:.*$/gm) || [];
+  assert.equal(runners.length, 8);
+  for (const runner of runners) assert.equal(runner.trim(), 'runs-on: $'+ '{{ fromJSON(inputs.runs_on) }}');
+});

@@ -1,5 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {createBootstrapReader} from './github/bootstrap-reader.mjs';
+import {collectBootstrapProof} from './project-bootstrap-provider.mjs';
+import {runEditedFastPath, editedFallbackEnabled, assertUniqueFallbackProject} from './project-fast-sync.mjs';
+import {resolveObservationProject} from './project-bootstrap-observation-runtime.mjs';
+import { fileURLToPath } from 'node:url';
+import {createBootstrapGraphqlReader} from './project-bootstrap-graphql.mjs';
+import {assertPilotScope,pilotIdentity,runBootstrapReceiptPilot,emitPilotReceipt} from './project-bootstrap-pilot.mjs';
 import { collectIssueEvidence, formatIssueEvidence } from './issue-reconciliation.mjs';
 import { readActionInput } from './action-inputs.mjs';
 import { resolveProjectToken } from './project-auth.mjs';
@@ -32,6 +41,9 @@ const governanceAdministrationVerified =
 const governanceMode = normalizeGovernanceMode(readActionInput('governance-mode'));
 const configPath = path.resolve(readActionInput('config-path') || '.github/project-config.json');
 const executionMode = readActionInput('execution-mode') || 'auto';
+const receiptPilot = readActionInput('bootstrap-receipt-pilot') || 'false';
+const fastPathOnly = readActionInput('fast-path-only') || 'false';
+const editedFallback = readActionInput('edited-fallback') || 'false';
 const manualIssueNumber = parseIssueNumber(readActionInput('issue-number') || process.env.MANUAL_ISSUE_NUMBER);
 const repositoryFullName = process.env.GITHUB_REPOSITORY;
 const rawEventName = process.env.GITHUB_EVENT_NAME;
@@ -64,6 +76,12 @@ const event = eventPath && fs.existsSync(eventPath)
   ? JSON.parse(fs.readFileSync(eventPath, 'utf8'))
   : {};
 const [repositoryOwner, repositoryName] = repositoryFullName.split('/');
+if (!['true','false'].includes(receiptPilot)) throw Error('Invalid bootstrap-receipt-pilot input');
+if (receiptPilot === 'true') assertPilotScope({config,env:process.env,manualIssueNumber,executionMode,governanceMode});
+if(!['true','false'].includes(fastPathOnly))throw Error('invalid fast-path-only input');
+if(fastPathOnly==='true'&&(receiptPilot==='true'||governanceMode!=='off'||executionMode!=='sync'||manualIssueNumber))throw Error('fast path requires ordinary item-only mode');
+
+const useEditedFallback = editedFallbackEnabled({input:editedFallback, config, eventName, event, executionMode, governanceMode, fastPathOnly, receiptPilot, manualIssueNumber});
 
 async function graphql(query, variables = {}) {
   const response = await fetch('https://api.github.com/graphql', {
@@ -122,11 +140,15 @@ async function loadProjectContext() {
         login
         ... on User {
           projectsV2(first: 100) {
+            totalCount
+            pageInfo { hasNextPage }
             nodes { id number title ${details} }
           }
         }
         ... on Organization {
           projectsV2(first: 100) {
+            totalCount
+            pageInfo { hasNextPage }
             nodes { id number title ${details} }
           }
         }
@@ -191,7 +213,7 @@ async function createProject(owner, repository) {
   return fetchProject(created.id);
 }
 
-async function resolveProject({ allowCreate = true, waitForExisting = false } = {}) {
+async function resolveProject({ allowCreate = true, waitForExisting = false, requireUnique = false } = {}) {
   const attempts = waitForExisting ? 20 : 1;
   let lastContext;
 
@@ -199,6 +221,11 @@ async function resolveProject({ allowCreate = true, waitForExisting = false } = 
     const context = await loadProjectContext();
     lastContext = context;
     const projects = context.owner.projectsV2?.nodes ?? [];
+    if(requireUnique) {
+      if(allowCreate) throw Error('Edited fallback cannot create a Project');
+      const existing = assertUniqueFallbackProject(context.owner.projectsV2, config.project.title);
+      return { project: existing, created: false, ...context };
+    }
     const matches = projects
       .filter((candidate) => candidate.title === config.project.title)
       .sort((left, right) => left.number - right.number);
@@ -500,7 +527,7 @@ async function ensureProjectItem(projectId, contentId, itemMap = null) {
   return result;
 }
 
-async function setSingleSelect(project, itemId, configuredFieldName, optionName) {
+async function setSingleSelect(project, itemId, configuredFieldName, optionName, {strict=false}={}) {
   if (!configuredFieldName || !optionName) return;
 
   const mutation = `
@@ -537,15 +564,19 @@ async function setSingleSelect(project, itemId, configuredFieldName, optionName)
   };
 
   let resolved = resolveFieldOption(project);
-  if (!resolved) return;
+  if (!resolved) {
+    if(strict)throw Error('Required Project field or option unavailable; serialized reconciliation required.');
+    return;
+  }
 
   const writeValue = async ({ field, option }) => {
-    await graphql(mutation, {
+    const result=await graphql(mutation, {
       projectId: project.id,
       itemId,
       fieldId: field.id,
       optionId: option.id
     });
+    if(strict&&result?.updateProjectV2ItemFieldValue?.projectV2Item?.id!==itemId)throw Error('Project field write not acknowledged');
   };
 
   try {
@@ -576,13 +607,13 @@ async function setSingleSelect(project, itemId, configuredFieldName, optionName)
   console.log(`Set ${configuredFieldName} -> ${resolved.option.name}`);
 }
 
-async function applyIssueFields(project, issue, itemId, status) {
+async function applyIssueFields(project, issue, itemId, status, {strict=false}={}) {
   const metadata = issueMetadata(issue, config);
-  await setSingleSelect(project, itemId, config.fields.status, status);
-  await setSingleSelect(project, itemId, config.fields.priority, metadata.priority);
-  await setSingleSelect(project, itemId, config.fields.workType, metadata.workType);
-  await setSingleSelect(project, itemId, config.fields.phase, metadata.phase);
-  await setSingleSelect(project, itemId, config.fields.size, metadata.size);
+  await setSingleSelect(project, itemId, config.fields.status, status,{strict});
+  await setSingleSelect(project, itemId, config.fields.priority, metadata.priority,{strict});
+  await setSingleSelect(project, itemId, config.fields.workType, metadata.workType,{strict});
+  await setSingleSelect(project, itemId, config.fields.phase, metadata.phase,{strict});
+  await setSingleSelect(project, itemId, config.fields.size, metadata.size,{strict});
 }
 
 async function loadIssue(number) {
@@ -677,9 +708,9 @@ async function importOpenIssues(project, issues) {
   console.log(`Backlog import complete: ${issues.length} open Issues synchronized (${added} newly added).`);
 }
 
-async function bootstrapProject(project, repository, { freshProject = false } = {}) {
+async function bootstrapProject(project, repository, { freshProject = false, capturedIssues = null } = {}) {
   const shouldImport = config.project.importOpenIssues !== false;
-  const issues = shouldImport ? await loadOpenIssues() : [];
+  const issues = shouldImport ? (capturedIssues ?? await loadOpenIssues()) : [];
   if (eventName === 'workflow_dispatch' && !manualIssueNumber) {
     try {
       await reportOpenIssueEvidence(shouldImport ? issues : await loadOpenIssues());
@@ -728,6 +759,11 @@ function projectBootstrapComplete(project, repository) {
 
 async function schemaIssuesForCurrentEvent() {
   if (eventName === 'issues') {
+    if(useEditedFallback&&event.issue?.number){
+      const live=await loadIssue(event.issue.number);
+      if(live.id!==event.issue.node_id)throw Error('edited issue identity mismatch');
+      return [live];
+    }
     return event.issue ? [event.issue] : [];
   }
 
@@ -743,13 +779,18 @@ async function schemaIssuesForCurrentEvent() {
 }
 
 async function handleIssueEvent(project, { reconcileSchema = true } = {}) {
-  const issue = event.issue;
+  let issue = event.issue;
   if (!issue?.node_id) throw new Error('Issue event does not contain issue.node_id.');
+  if(useEditedFallback){
+    const live=await loadIssue(issue.number);
+    if(live.id!==issue.node_id)throw Error('edited issue identity mismatch');
+    issue={...live,node_id:live.id};
+  }
 
   if (reconcileSchema && isBootstrapEnabled(config)) await ensureProjectSchema(project, [issue]);
   const { itemId } = await ensureProjectItem(project.id, issue.node_id);
   const status = issueStatusForAction(event.action, config.statusTransitions);
-  await applyIssueFields(project, issue, itemId, status);
+  await applyIssueFields(project, issue, itemId, status,{strict:useEditedFallback});
   console.log(`Synced Issue #${issue.number}: ${issue.title}`);
 }
 
@@ -789,7 +830,43 @@ async function handlePullRequestEvent(project, { reconcileSchema = true } = {}) 
   }
 }
 
+async function runReceiptPilot() {
+  const identity=await pilotIdentity({env:process.env,consumerRoot:process.cwd(),
+    runtimeRoot:fileURLToPath(new URL('../',import.meta.url)),configFile:configPath});
+  const context=await loadProjectContext();
+  const projects=context.owner.projectsV2;
+  if(!Array.isArray(projects?.nodes)||projects.totalCount!==projects.nodes.length||projects.pageInfo?.hasNextPage!==false)throw Error('incomplete owner project inventory');
+  const matches=projects.nodes.filter(p=>p.title===config.project.title);
+  if(matches.length!==1||context.repository.id!==identity.repositoryNodeId)throw Error('unique pre-provisioned pilot project required');
+  const projectId=matches[0].id;
+  const reader=createBootstrapGraphqlReader({graphql,owner:repositoryOwner,name:repositoryName,repositoryNodeId:identity.repositoryNodeId,projectId});
+  await runBootstrapReceiptPilot({identity:{...identity,projectId},config,reader,
+    bootstrap:async capturedIssues=>{
+      // Refuse a nonempty target immediately before entering the canonical
+      // bootstrap. This does not claim atomicity against external writers.
+      if((await reader.readItems([])).totalCount!==0)throw Error('pilot acquired items concurrently');
+      const project=await fetchProject(projectId);
+      await bootstrapProject(project,context.repository,{freshProject:false,capturedIssues});
+    },
+    emit:raw=>emitPilotReceipt(raw,process.env)});
+}
+
 async function runProjectBootstrapPhase() {
+  if(receiptPilot==='true'){
+    await runReceiptPilot();
+    return;
+  }
+  // For opted-in edited events, fallback can reconcile the current schema
+  // but must never reimport/reset the mature backlog or create a Project.
+  if(useEditedFallback){
+    const existing=await resolveProject({allowCreate:false,waitForExisting:false,requireUnique:true});
+    const issues=await schemaIssuesForCurrentEvent();
+    await ensureRepositoryLinked(existing.project,existing.repository);
+    await ensureProjectSchema(existing.project,issues,{freshProject:false});
+    await ensureBoardView(existing.project);
+    console.log('Non-destructive edited issue fallback schema reconciled.');
+    return;
+  }
   const resolution = await resolveProject({ allowCreate: true });
   const project = resolution.project;
   const manualFullBootstrap = eventName === 'workflow_dispatch' && !manualIssueNumber;
@@ -811,10 +888,54 @@ async function runProjectBootstrapPhase() {
   console.log(`Serialized bootstrap reconciliation complete for Project #${project.number}: ${project.title}`);
 }
 
+async function runFastPathOnly(){
+  const output=decision=>fs.appendFileSync(process.env.GITHUB_OUTPUT,'fast-path-result='+decision+'\n');
+  if(!process.env.GITHUB_OUTPUT)throw Error('missing workflow output');
+  let result={decision:'fallback',reason:'not-eligible'};
+  try{
+    if(config.project.fastPath!==true||eventName!=='issues'||event.action!=='edited'||!event.issue?.node_id)throw Error('not eligible');
+    const policy=config.project.fastPathProof;
+    if(!policy||policy.receiptKind!=='read-only-observation'||policy.workflowPath!=='.github/workflows/bootstrap-proof.yml'||policy.configPath!=='.github/project-config.json'||configPath!==path.resolve(policy.configPath))throw Error('reviewed observation policy required');
+    const actualRuntime=execFileSync('git',['rev-parse','HEAD'],{cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',timeout:10000}).trim();
+    if(!/^[a-f0-9]{40}$/.test(process.env.APPFACTORY_EXPECTED_RUNTIME??'')||actualRuntime!==process.env.APPFACTORY_EXPECTED_RUNTIME)throw Error('immutable runtime required');
+    const configDigest=createHash('sha256').update(fs.readFileSync(configPath)).digest('hex');
+    const rest=createBootstrapReader({repository:repositoryFullName,token:process.env.GITHUB_TOKEN});
+    const repo=await rest.repository();
+    if(repo.id!==Number(process.env.GITHUB_REPOSITORY_ID)||repo.default_branch!==policy.defaultBranch||typeof repo.node_id!=='string')throw Error('repository identity mismatch');
+    // Resolve only the project identity, not every owner's project schema.
+    const projectId=await resolveObservationProject({graphql,config});
+    const reader=createBootstrapGraphqlReader({graphql,owner:repositoryOwner,name:repositoryName,repositoryNodeId:repo.node_id,projectId});
+    const recheckConfig=async()=>{
+      const b=await rest.branch(policy.defaultBranch);
+      const f=await rest.file(policy.configPath,b.commit.sha);
+      return f.digest===configDigest;
+    };
+    result=await runEditedFastPath({config,eventName,event,repository:{id:repo.node_id},projectId,configDigest,
+      collectProof:()=>collectBootstrapProof({reader:rest,policy,context:{repositoryId:repo.id,repositoryNodeId:repo.node_id,projectId,configDigest},nowSeconds:Math.floor(Date.now()/1000)}),
+      readIssue:async number=>{
+        const d=await graphql('query FastLiveIssue($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){id issue(number:$number){id number title body state updatedAt}}}',{owner:repositoryOwner,name:repositoryName,number});
+        if(d?.repository?.id!==repo.node_id)throw Error('repository changed');
+        return d.repository.issue;
+      },
+      readProject:reader.readCompactProject,readItems:reader.readTargetItem,recheckConfig,
+      writeField:async variables=>{
+        const d=await graphql('mutation SetProjectField($projectId:ID!,$itemId:ID!,$fieldId:ID!,$optionId:String!){updateProjectV2ItemFieldValue(input:{projectId:$projectId,itemId:$itemId,fieldId:$fieldId,value:{singleSelectOptionId:$optionId}}){projectV2Item{id}}}',variables);
+        if(d?.updateProjectV2ItemFieldValue?.projectV2Item?.id!==variables.itemId)throw Error('field write not acknowledged');
+      }});
+  }catch{/* No eligible proof: continue through the serialized fallback. */}
+  output(result.decision);
+  console.log('Project edited fast path: '+result.decision+' ('+result.reason+')');
+}
+
 async function runProjectSyncPhase() {
+  if(fastPathOnly==='true'){
+    await runFastPathOnly();
+    return;
+  }
   const resolution = await resolveProject({
     allowCreate: false,
-    waitForExisting: isBootstrapEnabled(config)
+    waitForExisting: isBootstrapEnabled(config),
+    requireUnique: useEditedFallback
   });
   const project = await fetchProject(resolution.project.id);
 

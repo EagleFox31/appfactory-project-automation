@@ -1,0 +1,7 @@
+# Integrated observation qualification
+
+The public CI test joins the actual observation runtime, fixed GraphQL reader, canonical receipt emitter, real Git checkouts, real ZIP, REST reader, proof collector and eligibility classifier. Only provider responses are simulated. The fixture retains a noninitial issue status and an unrelated issue-field union value without a Node ID. No live credentials, repository writes outside the temporary fixture or network access are needed. Negative controls reject a mismatched archive digest, failed producer and changed branch.
+
+The field-value reader now traverses provider edges by cursor rather than requiring every union member to have a Node ID. This is compatible with the documented ProjectV2ItemIssueFieldValue shape (https://docs.github.com/en/graphql/reference/projects). Relevant single-select values still require real IDs, option IDs and field IDs. Unknown or irrelevant types are not used to infer readiness. This is a documentation-aligned implementation, not live GraphQL schema verification.
+
+The read-only GitHub connector cannot query real Projects or provision the authorized read credential; the shared repository currently has no existing artifacts to reuse for a live receipt test. The pilot template is not activated. No claim of provider end-to-end success, concurrency qualification or savings until actual evidence exists. Tests run via node --test test/project-bootstrap-roundtrip.test.mjs.

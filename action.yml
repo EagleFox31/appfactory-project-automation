@@ -48,10 +48,29 @@ inputs:
     required: false
     default: auto
 
+  fast-path-only:
+    description: Attempt verified existing edited-issue metadata synchronization only; emit done or fallback. Disabled by default.
+    required: false
+    default: "false"
+
+  edited-fallback:
+    description: Explicit experimental edited-issue fallback; never create or reimport a Project. Disabled by default.
+    required: false
+    default: "false"
+
+  bootstrap-receipt-pilot:
+    description: Explicit manual full-bootstrap receipt pilot for a pre-provisioned empty test Project only. Disabled by default.
+    required: false
+    default: "false"
+
   issue-number:
     description: Optional issue number for workflow_dispatch resync. Leave empty to run Project bootstrap when enabled. Accepts 15, #15, or issue_number = 15.
     required: false
     default: ""
+
+outputs:
+  fast-path-result:
+    description: done only after verified item metadata convergence; fallback otherwise.
 
 runs:
   using: node24
