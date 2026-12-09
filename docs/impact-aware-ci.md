@@ -180,3 +180,22 @@ Example policy: `{"impactJob":"impact","gateJobs":{"android-ci":["verify"],"visu
 This is an outcome checker only, not a workflow install, checkout attestation, required-status inventory or reuse proof. It must not be used to replace prior-run/tree reuse or platform-specific conditional contracts without an explicit adapter and qualification. Do not treat it as authority to omit release, security or production jobs. Keep required check names, exact checkout qualification and full-validation escape hatches. The existing provider attempt/job verification remains independent.
 
 The suite covers representative desktop/Rust, Android aliasing, web/mobile, full-stack shared gates and infrastructure mappings without rerunning the application suites. The fixtures are generic, not certifications of actual consumer policies or operating systems. Consumer integration and effective required checks remain separate.
+
+
+### Reusable terminal caller (inactive candidates)
+
+The reusable terminal workflow consumes the complete caller needs context and a reviewed JSON policy; it checks out only the immutable trusted runtime. It does not evaluate caller scripts, dispatch product jobs or modify caller state. Example for the existing Studio summary, to be reviewed before adoption:
+
+```yaml
+  ci-summary:
+    needs: [impact, web, visual-qa, contracts, api, release-config, mobile-android, mobile-ios]
+    if: ${{ always() }}
+    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-impact-terminal.yml@REVIEWED_IMMUTABLE_SHA
+    with:
+      needs_json: ${{ toJSON(needs) }}
+      policy_json: '{"impactJob":"impact","gateJobs":{"web":["web"],"visual-qa":["visual-qa"],"contracts":["contracts"],"api":["api"],"release-config":["release-config"],"mobile-android":["mobile-android"],"mobile-ios":["mobile-ios"]},"alwaysJobs":[]}'
+```
+
+A reusable job changes the provider-visible check identity (nested job name). Therefore the example must not be installed as a replacement for an existing required check without explicit verified identity reconciliation. Alternatively keep the existing caller job ID/name and use the pinned CLI in its steps. Do not silently add or remove required checks.
+
+The evidence-backed candidate inventory in `examples/impact-terminal-consumers.json` records three public current configurations and source blob identities. All 168 possible selection subsets across those mappings are exercised centrally (128 + 8 + 32), including unexpected selected skips. This proves the modeled outcome contract, not actual GitHub matrix member completion, effective branch rules, or live adoption. GED237 prior-tree reuse, CleanRoute additional conditional visual predicate, and private repositories are excluded from this generic candidate lot. No consumer execution or policy change is authorized by the examples.
