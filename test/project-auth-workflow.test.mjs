@@ -115,3 +115,15 @@ test('read-only reconciliation uses repository read permissions and skips Projec
     assert.match(workflowJob(job), /needs:/);
   }
 });
+
+
+test('reusable Project workflow pins every external action to an immutable commit', () => {
+  const references = [...reusable.matchAll(/^\s*(?:-\s+)?uses:\s*([^\s#]+)\s*(?:#.*)?$/gm)].map(match => match[1]);
+  const external = references.filter(reference => !reference.startsWith('./'));
+  assert.ok(external.some(reference => reference.startsWith('actions/checkout@')));
+  assert.ok(external.some(reference => reference.startsWith('actions/setup-node@')));
+  for (const reference of external) {
+    assert.match(reference, /^[^@\s]+@[0-9a-f]{40}$/, 'immutable action reference required: ' + reference);
+  }
+  assert.ok(references.includes('./.appfactory'));
+});
