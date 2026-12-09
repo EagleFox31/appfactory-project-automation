@@ -1,0 +1,125 @@
+name: AppFactory compact research qualification
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        type: string
+        default: .github/appfactory-impact.json
+      enable_research_omission:
+        type: boolean
+        default: false
+      research_base:
+        type: string
+        default: ""
+    outputs:
+      skip_product:
+        description: True only for qualified exact README change on explicitly enabled isolated research target.
+        value: ${{ jobs.decide.outputs.skip_product }}
+      readme_result:
+        description: Outcome of the internal README audit.
+        value: ${{ jobs.decide.outputs.readme_result }}
+
+permissions:
+  contents: read
+
+jobs:
+  decide:
+    runs-on: ubuntu-latest
+    outputs:
+      skip_product: ${{ steps.authorize.outputs.skip_product }}
+      readme_result: ${{ steps.audit.outcome }}
+    steps:
+      - name: Checkout event revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout pinned impact runtime
+        uses: actions/checkout@v7
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: 710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
+          path: .appfactory-impact
+          persist-credentials: false
+      - name: Analyze verified checkout
+        id: impact
+        shell: bash
+        env:
+          CONFIG_PATH: ${{ inputs.config_path }}
+        run: |
+          set -euo pipefail
+          test "$(git -C .appfactory-impact rev-parse HEAD)" = 710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node .appfactory-impact/scripts/impact/analyze.mjs --config "$CONFIG_PATH" --mode auto --verify-checkout true
+      - name: Establish exact README-only eligibility
+        id: candidate
+        env:
+          ANALYSIS: ${{ steps.impact.outputs.analysis }}
+          ENABLED: ${{ inputs.enable_research_omission }}
+          RESEARCH_BASE: ${{ inputs.research_base }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          let eligible = false;
+          try {
+            const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+            const a = JSON.parse(process.env.ANALYSIS);
+            const p = a.checkoutProof;
+            const pr = event.pull_request;
+            const git = (...args) => execFileSync('git', args, {encoding:'utf8'}).trim();
+            eligible = process.env.ENABLED === 'true'
+              && /^research\/finops-[a-z0-9-]+$/.test(process.env.RESEARCH_BASE ?? '')
+              && process.env.GITHUB_EVENT_NAME === 'pull_request'
+              && process.env.GITHUB_BASE_REF === process.env.RESEARCH_BASE
+              && pr.base.ref === process.env.RESEARCH_BASE
+              && pr.head.repo.full_name === process.env.GITHUB_REPOSITORY
+              && pr.base.repo.full_name === process.env.GITHUB_REPOSITORY
+              && a.fallbackApplied === false
+              && Array.isArray(a.changedFiles) && a.changedFiles.length === 1 && a.changedFiles[0] === 'README.md'
+              && Array.isArray(a.gates) && a.gates.length === 0
+              && p.kind === 'pr-merge' && /^[a-f0-9]{40}$/.test(p.tree)
+              && p.checkout === process.env.GITHUB_SHA && p.checkout === git('rev-parse','HEAD')
+              && p.tree === git('rev-parse','HEAD^{tree}')
+              && p.base === pr.base.sha && p.sourceHead === pr.head.sha
+              && a.range.mode === 'diff' && a.range.base === pr.base.sha && a.range.head === process.env.GITHUB_SHA;
+          } catch { eligible = false; }
+          console.log('Compact exact README eligibility:', eligible);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'eligible=' + String(eligible) + '\n');
+          JS
+      - name: Checkout pinned README audit runtime
+        if: steps.candidate.outputs.eligible == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: Trigenys/appfactory
+          ref: 2b4e14000a42c0c17071e79535cda8b7bacbecdb
+          path: .appfactory-quality
+          persist-credentials: false
+      - name: Audit the exact candidate README
+        id: audit
+        if: steps.candidate.outputs.eligible == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .appfactory-quality rev-parse HEAD)" = 2b4e14000a42c0c17071e79535cda8b7bacbecdb
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node .appfactory-quality/scripts/product-readme-contract.mjs --mode audit --root "$GITHUB_WORKSPACE" --manifest .appfactory/readme-contract.json --readme README.md
+      - name: Authorize research-only omission
+        id: authorize
+        if: always()
+        env:
+          ELIGIBLE: ${{ steps.candidate.outputs.eligible }}
+          IMPACT: ${{ steps.impact.outcome }}
+          CANDIDATE: ${{ steps.candidate.outcome }}
+          AUDIT: ${{ steps.audit.outcome }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const e = process.env;
+          const skip = e.ELIGIBLE === 'true' && e.IMPACT === 'success' && e.CANDIDATE === 'success' && e.AUDIT === 'success';
+          console.log(JSON.stringify({skip,impact:e.IMPACT,candidate:e.CANDIDATE,audit:e.AUDIT}));
+          fs.appendFileSync(e.GITHUB_OUTPUT, 'skip_product=' + String(skip) + '\n');
+          JS
+
