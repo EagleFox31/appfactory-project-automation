@@ -169,3 +169,14 @@ The new reusable `reusable-compact-research-qualification.yml` extracts the isol
 Consumers must retain all original application job bodies and run them on any non-successful decision job or any output other than the literal string true; require an always-running terminal reconciliation of actual job outcomes. Never treat a skipped or cancelled decision as permission to omit validation. The terminal checks must be qualified on the consumer's event and required-check topology. No existing workflow changes automatically.
 
 The Payment research evidence covers valid README, mixed source changes and invalid README rejection, with two paired elapsed-time measurements. This is bounded public research evidence, not a financial or portfolio-wide result. The reusable extraction requires its own caller integration qualification. Reuse shared tests and qualify only family-specific differences; retain exact consumer checkout and required status checks.
+
+
+## Exact terminal outcomes (candidate direct-impact contract)
+
+A terminal summary for a directly routed workflow must distinguish required jobs from unrelated skipped jobs. The shared `scripts/impact/verify-terminal.mjs` reads `NEEDS` (the complete direct needs context) and `TERMINAL_POLICY` (JSON from a reviewed caller policy) and exits nonzero when the selected gate outcomes cannot be reconciled.
+
+Example policy: `{"impactJob":"impact","gateJobs":{"android-ci":["verify"],"visual-regression":["visual"]},"alwaysJobs":["policy"]}`. The names are logical gates mapped to actual caller job IDs, not display names. Multiple gates may share a job and a gate may require multiple jobs. The impact job must succeed and produce a valid unique JSON gate array. Every declared job must occur in the direct needs inventory; unknown selected gates, invalid mappings, missing or additional jobs, and failed or cancelled jobs fail closed. Selected and always-required jobs must succeed. Nonselected jobs may succeed or be skipped.
+
+This is an outcome checker only, not a workflow install, checkout attestation, required-status inventory or reuse proof. It must not be used to replace prior-run/tree reuse or platform-specific conditional contracts without an explicit adapter and qualification. Do not treat it as authority to omit release, security or production jobs. Keep required check names, exact checkout qualification and full-validation escape hatches. The existing provider attempt/job verification remains independent.
+
+The suite covers representative desktop/Rust, Android aliasing, web/mobile, full-stack shared gates and infrastructure mappings without rerunning the application suites. The fixtures are generic, not certifications of actual consumer policies or operating systems. Consumer integration and effective required checks remain separate.
