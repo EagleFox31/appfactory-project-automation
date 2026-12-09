@@ -264,6 +264,7 @@ jobs:
           config-path: ${{ inputs.config_path }}
           issue-number: ${{ inputs.issue_number }}
           execution-mode: bootstrap
+          edited-fallback: ${{ inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}
 
   sync-token:
     if: ${{ always() && !inputs.report_only && inputs.authentication == 'token' && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.bootstrap-token.result == 'success' || needs.bootstrap-token.result == 'cancelled') }}
@@ -326,6 +327,7 @@ jobs:
           config-path: ${{ inputs.config_path }}
           issue-number: ${{ inputs.issue_number }}
           execution-mode: sync
+          edited-fallback: ${{ inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}
 
   fast-github-app-user:
     if: ${{ !cancelled() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}
@@ -464,6 +466,7 @@ jobs:
           config-path: ${{ inputs.config_path }}
           issue-number: ${{ inputs.issue_number }}
           execution-mode: bootstrap
+          edited-fallback: ${{ inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}
 
   sync-github-app-user:
     if: ${{ always() && !inputs.report_only && (inputs.authentication == 'github-app-user' || inputs.authentication == 'broker-user') && (needs.validate.result == 'success' || (inputs.compact_validation && needs.validate.result == 'skipped')) && (needs.bootstrap-github-app-user.result == 'success' || needs.bootstrap-github-app-user.result == 'cancelled') }}
@@ -528,3 +531,4 @@ jobs:
           config-path: ${{ inputs.config_path }}
           issue-number: ${{ inputs.issue_number }}
           execution-mode: sync
+          edited-fallback: ${{ inputs.edited_fast_path && inputs.compact_validation && github.event_name == 'issues' && github.event.action == 'edited' && inputs.issue_number == '' }}

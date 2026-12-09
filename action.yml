@@ -53,6 +53,11 @@ inputs:
     required: false
     default: "false"
 
+  edited-fallback:
+    description: Explicit experimental edited-issue fallback; never create or reimport a Project. Disabled by default.
+    required: false
+    default: "false"
+
   bootstrap-receipt-pilot:
     description: Explicit manual full-bootstrap receipt pilot for a pre-provisioned empty test Project only. Disabled by default.
     required: false

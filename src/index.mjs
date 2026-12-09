@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {createBootstrapReader} from './github/bootstrap-reader.mjs';
 import {collectBootstrapProof} from './project-bootstrap-provider.mjs';
-import {runEditedFastPath} from './project-fast-sync.mjs';
+import {runEditedFastPath, editedFallbackEnabled, assertUniqueFallbackProject} from './project-fast-sync.mjs';
 import {resolveObservationProject} from './project-bootstrap-observation-runtime.mjs';
 import { fileURLToPath } from 'node:url';
 import {createBootstrapGraphqlReader} from './project-bootstrap-graphql.mjs';
@@ -43,6 +43,7 @@ const configPath = path.resolve(readActionInput('config-path') || '.github/proje
 const executionMode = readActionInput('execution-mode') || 'auto';
 const receiptPilot = readActionInput('bootstrap-receipt-pilot') || 'false';
 const fastPathOnly = readActionInput('fast-path-only') || 'false';
+const editedFallback = readActionInput('edited-fallback') || 'false';
 const manualIssueNumber = parseIssueNumber(readActionInput('issue-number') || process.env.MANUAL_ISSUE_NUMBER);
 const repositoryFullName = process.env.GITHUB_REPOSITORY;
 const rawEventName = process.env.GITHUB_EVENT_NAME;
@@ -79,6 +80,8 @@ if (!['true','false'].includes(receiptPilot)) throw Error('Invalid bootstrap-rec
 if (receiptPilot === 'true') assertPilotScope({config,env:process.env,manualIssueNumber,executionMode,governanceMode});
 if(!['true','false'].includes(fastPathOnly))throw Error('invalid fast-path-only input');
 if(fastPathOnly==='true'&&(receiptPilot==='true'||governanceMode!=='off'||executionMode!=='sync'||manualIssueNumber))throw Error('fast path requires ordinary item-only mode');
+
+const useEditedFallback = editedFallbackEnabled({input:editedFallback, config, eventName, event, executionMode, governanceMode, fastPathOnly, receiptPilot, manualIssueNumber});
 
 async function graphql(query, variables = {}) {
   const response = await fetch('https://api.github.com/graphql', {
@@ -210,7 +213,7 @@ async function createProject(owner, repository) {
   return fetchProject(created.id);
 }
 
-async function resolveProject({ allowCreate = true, waitForExisting = false } = {}) {
+async function resolveProject({ allowCreate = true, waitForExisting = false, requireUnique = false } = {}) {
   const attempts = waitForExisting ? 20 : 1;
   let lastContext;
 
@@ -218,6 +221,11 @@ async function resolveProject({ allowCreate = true, waitForExisting = false } = 
     const context = await loadProjectContext();
     lastContext = context;
     const projects = context.owner.projectsV2?.nodes ?? [];
+    if(requireUnique) {
+      if(allowCreate) throw Error('Edited fallback cannot create a Project');
+      const existing = assertUniqueFallbackProject(context.owner.projectsV2, config.project.title);
+      return { project: existing, created: false, ...context };
+    }
     const matches = projects
       .filter((candidate) => candidate.title === config.project.title)
       .sort((left, right) => left.number - right.number);
@@ -751,7 +759,7 @@ function projectBootstrapComplete(project, repository) {
 
 async function schemaIssuesForCurrentEvent() {
   if (eventName === 'issues') {
-    if(config.project.fastPath===true&&event.action==='edited'&&event.issue?.number){
+    if(useEditedFallback&&event.issue?.number){
       const live=await loadIssue(event.issue.number);
       if(live.id!==event.issue.node_id)throw Error('edited issue identity mismatch');
       return [live];
@@ -773,7 +781,7 @@ async function schemaIssuesForCurrentEvent() {
 async function handleIssueEvent(project, { reconcileSchema = true } = {}) {
   let issue = event.issue;
   if (!issue?.node_id) throw new Error('Issue event does not contain issue.node_id.');
-  if(config.project.fastPath===true&&event.action==='edited'){
+  if(useEditedFallback){
     const live=await loadIssue(issue.number);
     if(live.id!==issue.node_id)throw Error('edited issue identity mismatch');
     issue={...live,node_id:live.id};
@@ -782,7 +790,7 @@ async function handleIssueEvent(project, { reconcileSchema = true } = {}) {
   if (reconcileSchema && isBootstrapEnabled(config)) await ensureProjectSchema(project, [issue]);
   const { itemId } = await ensureProjectItem(project.id, issue.node_id);
   const status = issueStatusForAction(event.action, config.statusTransitions);
-  await applyIssueFields(project, issue, itemId, status,{strict:config.project.fastPath===true&&event.action==='edited'});
+  await applyIssueFields(project, issue, itemId, status,{strict:useEditedFallback});
   console.log(`Synced Issue #${issue.number}: ${issue.title}`);
 }
 
@@ -850,8 +858,8 @@ async function runProjectBootstrapPhase() {
   }
   // For opted-in edited events, fallback can reconcile the current schema
   // but must never reimport/reset the mature backlog or create a Project.
-  if(config.project.fastPath===true&&eventName==='issues'&&event.action==='edited'){
-    const existing=await resolveProject({allowCreate:false,waitForExisting:false});
+  if(useEditedFallback){
+    const existing=await resolveProject({allowCreate:false,waitForExisting:false,requireUnique:true});
     const issues=await schemaIssuesForCurrentEvent();
     await ensureRepositoryLinked(existing.project,existing.repository);
     await ensureProjectSchema(existing.project,issues,{freshProject:false});
@@ -926,7 +934,8 @@ async function runProjectSyncPhase() {
   }
   const resolution = await resolveProject({
     allowCreate: false,
-    waitForExisting: isBootstrapEnabled(config)
+    waitForExisting: isBootstrapEnabled(config),
+    requireUnique: useEditedFallback
   });
   const project = await fetchProject(resolution.project.id);
 

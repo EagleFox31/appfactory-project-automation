@@ -80,3 +80,19 @@ export async function runEditedFastPath({config,eventName,event,repository,proje
     return fallback(writes?'partial-write-reconcile':'unavailable-or-write-ambiguous');
   }
 }
+
+// An explicit workflow input AND trusted repository opt-in are required.
+// A missing opt-in on an experimental fallback is an error, not permission to
+// silently enter the legacy create/import path.
+export function editedFallbackEnabled({input='false',config,eventName,event,executionMode,governanceMode,fastPathOnly,receiptPilot,manualIssueNumber}={}) {
+  if(input==='false') return false;
+  if(input!=='true'||config?.project?.fastPath!==true||eventName!=='issues'||event?.action!=='edited'||!['bootstrap','sync'].includes(executionMode)||governanceMode!=='off'||fastPathOnly!=='false'||receiptPilot!=='false'||manualIssueNumber) throw Error('Experimental edited fallback requires explicit compatible opt-in');
+  return true;
+}
+
+export function assertUniqueFallbackProject(connection,title) {
+  if(!complete(connection)) throw Error('Incomplete fallback Project inventory');
+  const matches=connection.nodes.filter(project=>project?.title===title);
+  if(matches.length!==1||!id(matches[0].id)) throw Error('Unique existing fallback Project required');
+  return matches[0];
+}

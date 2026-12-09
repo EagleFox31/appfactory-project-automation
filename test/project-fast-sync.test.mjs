@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {validateConfig,bootstrapFieldDefinitions,issueMetadata,normalize} from '../src/lib.mjs';
-import {runEditedFastPath} from '../src/project-fast-sync.mjs';
+import {runEditedFastPath,editedFallbackEnabled,assertUniqueFallbackProject} from '../src/project-fast-sync.mjs';
 const conn=nodes=>({nodes,totalCount:nodes.length,pageInfo:{hasNextPage:false}});
 function fixture(){
   const identity={repositoryId:123,repositoryNodeId:'R',projectId:'P',configDigest:'a'.repeat(64),runtimeSha:'b'.repeat(40),workflowBlobSha:'c'.repeat(40),runId:1000,runAttempt:1,headSha:'d'.repeat(40)};
@@ -125,8 +125,25 @@ test('one-job path is opt-in and done suppresses serialized fallback',()=>{
 test('edited fallback reconciles schema without importing all backlog',()=>{
   const start=index.indexOf("async function runProjectBootstrapPhase()");
   const body=index.slice(start,index.indexOf('  const resolution = await resolveProject({ allowCreate: true });',start));
-  assert.match(body,/allowCreate:false/);
+  assert.match(body,/allowCreate:false,waitForExisting:false,requireUnique:true/);
   assert.match(body,/ensureProjectSchema\(existing.project,issues,\{freshProject:false\}\)/);
   assert.doesNotMatch(body,/bootstrapProject\(|importOpenIssues\(/);
   assert.match(index,/if\(strict\)throw Error\('Required Project field or option unavailable/);
+});
+
+
+test('experimental edited fallback needs explicit workflow and configuration opt-in',()=>{
+  const good={input:'true',config:{project:{fastPath:true}},eventName:'issues',event:{action:'edited'},executionMode:'bootstrap',governanceMode:'off',fastPathOnly:'false',receiptPilot:'false',manualIssueNumber:undefined};
+  assert.equal(editedFallbackEnabled(good),true);
+  assert.equal(editedFallbackEnabled({...good,executionMode:'sync'}),true);
+  assert.equal(editedFallbackEnabled({...good,input:'false'}),false);
+  for(const bad of [{input:'invalid'},{config:{project:{fastPath:false}}},{eventName:'pull_request'},{event:{action:'opened'}},{executionMode:'auto'},{governanceMode:'plan'},{fastPathOnly:'true'},{receiptPilot:'true'},{manualIssueNumber:1}]) assert.throws(()=>editedFallbackEnabled({...good,...bad}));
+  for(const suffix of ['token','github-app-user']) for(const phase of ['bootstrap','sync']) assert.match(job(phase+'-'+suffix),/edited-fallback:.*inputs\.edited_fast_path && inputs\.compact_validation/);
+});
+test('experimental fallback refuses incomplete, missing and ambiguous Projects before mutation',()=>{
+  const project={id:'P',title:'Example'};
+  assert.equal(assertUniqueFallbackProject(conn([project]),'Example'),project);
+  for(const inventory of [conn([]),conn([{id:'P',title:'Other'}]),conn([project,{id:'Q',title:'Example'}]),{...conn([project]),pageInfo:{hasNextPage:true}},{...conn([project]),totalCount:2},conn([{title:'Example'}])]) assert.throws(()=>assertUniqueFallbackProject(inventory,'Example'));
+  assert.match(index,/requireUnique: useEditedFallback/);
+  assert.match(index,/assertUniqueFallbackProject\(context.owner.projectsV2, config.project.title\)/);
 });
