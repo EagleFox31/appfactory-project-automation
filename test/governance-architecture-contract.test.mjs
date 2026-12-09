@@ -11,7 +11,8 @@ function source(relativePath) {
 const pureGovernanceModules = [
   'src/governance/policy.mjs',
   'src/governance/ruleset.mjs',
-  'src/governance/adoption.mjs'
+  'src/governance/adoption.mjs',
+  'src/governance/line-endings.mjs'
 ];
 
 const governanceModules = [

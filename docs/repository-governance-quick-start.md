@@ -141,11 +141,14 @@ Only add overrides after the minimal setup works:
         "dismissStaleReviewsOnPush": true,
         "requireCodeOwnerReview": true
       },
-      "requiredStatusChecks": ["quality / verify"]
+      "requiredStatusChecks": ["quality / verify"],
+      "lineEndings": { "mode": "advisory" }
     }
   }
 }
 ```
+
+`lineEndings.mode` defaults to `advisory`: `plan` and `apply` report whether `.gitattributes` declares an LF policy for every path (`* text=auto eol=lf`). It is a read-only finding; AppFactory never creates or edits the file. Set it to `off` to skip the check.
 
 All supported fields and the policy model are documented in [Repository Governance architecture](architecture/repository-governance.md).
 
@@ -182,6 +185,14 @@ Compare `requiredStatusChecks` with the exact names shown on a recent pull reque
 ### Plan reports stricter existing protection
 
 This is expected on a brownfield repository. AppFactory preserves manual protection and GitHub layers it with the managed Ruleset. Change the stricter rule manually at its source only if that is genuinely the desired policy; AppFactory will not silently weaken it.
+
+### Plan reports a line-ending warning
+
+`! Line endings (advisory, not managed)` means `.gitattributes` is missing or declares `eol=lf` only for some extensions. Without a catch-all rule, files follow each checkout's `core.autocrlf` setting, and a Windows clone can commit CRLF into shell scripts or text fixtures. Fix it in a normal pull request: add `* text=auto eol=lf` as the first rule, run `git add --renormalize .`, review and merge. Governance itself does not need to run again.
+
+### Plan reports line endings as unknown
+
+`? Line endings ... could not read .gitattributes` means the governance credential cannot read repository contents (HTTP 403 or 404). Governance continues normally. Grant **Contents: Read** to the fine-grained token to enable the check, or set `lineEndings.mode` to `off`. The reusable workflow's GitHub App token is narrowed to Administration only, so it reports this notice.
 
 ### Plan reports duplicate managed Rulesets
 
