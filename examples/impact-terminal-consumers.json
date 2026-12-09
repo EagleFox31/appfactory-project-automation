@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "observedOn": "2026-12-09",
+  "scope": "public direct impact caller candidates; not live adoption or proof of effective required checks",
+  "consumers": [
+    {
+      "repository": "Trigenys/trigenys-studio",
+      "workflowBlob": "3072fbcebc47f330cda7e139c5780ad4b83176e2",
+      "configBlob": "88a3786e8f39d9638a66eb011e6751b41eec21af",
+      "terminalJob": "ci-summary",
+      "disposition": "replace-existing-summary-after-review",
+      "matrix": false,
+      "policy": {
+        "impactJob": "impact",
+        "gateJobs": {
+          "web": [
+            "web"
+          ],
+          "visual-qa": [
+            "visual-qa"
+          ],
+          "contracts": [
+            "contracts"
+          ],
+          "api": [
+            "api"
+          ],
+          "release-config": [
+            "release-config"
+          ],
+          "mobile-android": [
+            "mobile-android"
+          ],
+          "mobile-ios": [
+            "mobile-ios"
+          ]
+        },
+        "alwaysJobs": []
+      },
+      "directNeeds": [
+        "impact",
+        "web",
+        "visual-qa",
+        "contracts",
+        "api",
+        "release-config",
+        "mobile-android",
+        "mobile-ios"
+      ],
+      "activation": "none"
+    },
+    {
+      "repository": "Trigenys/tholosvault",
+      "workflowBlob": "894f630c2ddc1b299eac6abef14132b62e103e67",
+      "configBlob": "0b650af66a2bcdae038b413493413842b4f361e2",
+      "terminalJob": null,
+      "disposition": "candidate-additive-after-required-check-review",
+      "matrix": true,
+      "policy": {
+        "impactJob": "impact",
+        "gateJobs": {
+          "rust": [
+            "rust"
+          ],
+          "desktop": [
+            "desktop"
+          ],
+          "bench": [
+            "bench"
+          ]
+        },
+        "alwaysJobs": []
+      },
+      "directNeeds": [
+        "impact",
+        "rust",
+        "desktop",
+        "bench"
+      ],
+      "activation": "none"
+    },
+    {
+      "repository": "EagleFox31/RoadmapMentor",
+      "workflowBlob": "39988220744fa182468900d88ada754ba5cc68e5",
+      "configBlob": "35993e756fa21e2651fbd54f231d829665ff3137",
+      "terminalJob": null,
+      "disposition": "candidate-additive-after-required-check-review",
+      "matrix": false,
+      "policy": {
+        "impactJob": "impact",
+        "gateJobs": {
+          "verify": [
+            "verify"
+          ],
+          "container-build": [
+            "container-build"
+          ],
+          "migrations": [
+            "migrations"
+          ],
+          "integration": [
+            "integration"
+          ],
+          "terraform-checks": [
+            "terraform-checks"
+          ]
+        },
+        "alwaysJobs": []
+      },
+      "directNeeds": [
+        "impact",
+        "verify",
+        "container-build",
+        "migrations",
+        "integration",
+        "terraform-checks"
+      ],
+      "activation": "none"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+name: AppFactory exact impact terminal
+on:
+  workflow_call:
+    inputs:
+      needs_json:
+        description: Complete direct needs context from the caller.
+        type: string
+        required: true
+      policy_json:
+        description: Reviewed direct-impact gate-to-job policy.
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout reviewed terminal runtime
+        uses: actions/checkout@v7
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: 73d95844bbbf0cbea10abc3ea614f5886c5eb00f
+          path: .appfactory-terminal
+          persist-credentials: false
+      - name: Verify actual terminal outcomes
+        shell: bash
+        env:
+          NEEDS: ${{ inputs.needs_json }}
+          TERMINAL_POLICY: ${{ inputs.policy_json }}
+        run: |
+          set -euo pipefail
+          test "$(git -C .appfactory-terminal rev-parse HEAD)" = 73d95844bbbf0cbea10abc3ea614f5886c5eb00f
+          node .appfactory-terminal/scripts/impact/verify-terminal.mjs

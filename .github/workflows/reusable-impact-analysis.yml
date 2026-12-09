@@ -22,6 +22,11 @@ on:
         required: false
         default: auto
         type: string
+      verify_checkout:
+        description: Opt in to reconciliation with the exact event checkout tree before selective execution.
+        required: false
+        default: false
+        type: boolean
       base_sha:
         description: Optional explicit comparison base SHA.
         required: false
@@ -83,11 +88,12 @@ jobs:
         env:
           CONFIG_PATH: ${{ inputs.config_path }}
           MODE: ${{ inputs.mode }}
+          VERIFY_CHECKOUT: ${{ inputs.verify_checkout }}
           BASE_SHA: ${{ inputs.base_sha }}
           HEAD_SHA: ${{ inputs.head_sha }}
         run: |
           set -euo pipefail
-          args=(--config "$CONFIG_PATH" --mode "$MODE")
+          args=(--config "$CONFIG_PATH" --mode "$MODE" --verify-checkout "$VERIFY_CHECKOUT")
 
           if [[ -n "$BASE_SHA" || -n "$HEAD_SHA" ]]; then
             if [[ -z "$BASE_SHA" || -z "$HEAD_SHA" ]]; then
@@ -107,11 +113,11 @@ jobs:
           CHANGED: ${{ steps.impact.outputs.changed_files_count }}
           FALLBACK: ${{ steps.impact.outputs.fallback_applied }}
         run: |
+          set -euo pipefail
           {
-            echo "## AppFactory change impact"
-            echo
-            echo "- Changed files: `$CHANGED`"
-            echo "- Impacted surfaces: `$SURFACES`"
-            echo "- Required gates: `$GATES`"
-            echo "- Safe fallback applied: `$FALLBACK`"
+            printf '%s\n\n' '## AppFactory change impact'
+            printf '%s\n' "- Changed files: $CHANGED"
+            printf '%s\n' "- Impacted surfaces: $SURFACES"
+            printf '%s\n' "- Required gates: $GATES"
+            printf '%s\n' "- Safe fallback applied: $FALLBACK"
           } >> "$GITHUB_STEP_SUMMARY"
