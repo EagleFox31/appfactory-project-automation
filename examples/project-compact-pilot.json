@@ -1,0 +1,11 @@
+{
+  "project": {
+    "owner": "EagleFox31",
+    "title": "AppFactory Compact Validation Pilot (disposable)",
+    "bootstrap": false,
+    "template": "appfactory-product",
+    "linkRepository": false,
+    "importOpenIssues": false,
+    "createBoardView": false
+  }
+}
