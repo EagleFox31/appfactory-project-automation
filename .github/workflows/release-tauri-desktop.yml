@@ -37,6 +37,16 @@ on:
         required: false
         type: string
         default: .release-please-manifest.json
+      require-authenticode:
+        description: Require a valid timestamped MSI signature from a pinned publisher certificate and leave the release in draft.
+        required: false
+        type: boolean
+        default: false
+      expected-signer-sha256:
+        description: SHA256 digest of the approved publisher certificate DER bytes (64 hex characters).
+        required: false
+        type: string
+        default: ""
     secrets:
       release_token:
         description: Optional token used instead of GITHUB_TOKEN so release PRs can trigger normal CI.
@@ -61,7 +71,42 @@ permissions:
   pull-requests: write
 
 jobs:
+  signature-policy:
+    if: inputs.require-authenticode
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted release branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require explicit trusted publisher and draft release policy
+        shell: bash
+        env:
+          EXPECTED_SIGNER: ${{ inputs.expected-signer-sha256 }}
+          CONFIG_FILE: ${{ inputs.release-config-file }}
+          TARGET_BRANCH: ${{ inputs.target-branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$TARGET_BRANCH" ]]
+          [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+          [[ "$EXPECTED_SIGNER" =~ ^[0-9A-Fa-f]{64}$ ]] || { echo "::error::Approved signing certificate SHA256 is required"; exit 1; }
+          python - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path.cwd().resolve()
+          name = os.environ["CONFIG_FILE"]
+          assert name, "Strict signing requires manifest release configuration"
+          path = (root / name).resolve()
+          assert path.is_relative_to(root) and path.is_file(), "Invalid release config"
+          config = json.loads(path.read_text())
+          package = config.get("packages", {}).get(".")
+          assert isinstance(package, dict) and package.get("draft") is True, "Strict signing requires root package draft=true"
+          PY
+
   release:
+    needs: signature-policy
+    if: ${{ always() && (needs.signature-policy.result == 'success' || (!inputs.require-authenticode && needs.signature-policy.result == 'skipped')) }}
     permissions:
       contents: write
       issues: write
@@ -258,6 +303,28 @@ jobs:
 
           "path=$($installers[0].FullName)" >> $env:GITHUB_OUTPUT
 
+      - name: Verify trusted Authenticode signature before MSI testing and packaging
+        id: authenticode
+        if: inputs.require-authenticode
+        shell: pwsh
+        env:
+          MSI_PATH: ${{ steps.installer.outputs.path }}
+          EXPECTED_SIGNER: ${{ inputs.expected-signer-sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signature = Get-AuthenticodeSignature -LiteralPath $env:MSI_PATH
+          if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or -not $signature.TimeStamperCertificate) {
+            throw 'A trusted, timestamped Authenticode signature is required'
+          }
+          $publisher = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($signature.SignerCertificate.RawData)).ToLowerInvariant()
+          if ($publisher -ne $env:EXPECTED_SIGNER.ToLowerInvariant()) {
+            throw 'Authenticode publisher certificate does not match the approved pin'
+          }
+          $hash = (Get-FileHash -LiteralPath $env:MSI_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "publisher_sha256=$publisher" >> $env:GITHUB_OUTPUT
+          Write-Host "Valid timestamped Authenticode signature; approved certificate SHA256: $publisher"
+
       - name: Verify clean MSI install and uninstall
         shell: pwsh
         env:
@@ -292,6 +359,9 @@ jobs:
           TAG_NAME: ${{ needs.release.outputs.tag_name }}
           RELEASE_SHA: ${{ needs.release.outputs.release_sha }}
           MSI_PATH: ${{ steps.installer.outputs.path }}
+          REQUIRE_SIGNATURE: ${{ inputs.require-authenticode }}
+          VERIFIED_SHA256: ${{ steps.authenticode.outputs.sha256 }}
+          PUBLISHER_SHA256: ${{ steps.authenticode.outputs.publisher_sha256 }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -312,6 +382,9 @@ jobs:
           Copy-Item -LiteralPath $env:MSI_PATH -Destination $assetPath
 
           $hash = (Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($env:REQUIRE_SIGNATURE -eq 'true' -and (-not $env:VERIFIED_SHA256 -or $hash -ne $env:VERIFIED_SHA256)) {
+            throw 'MSI changed after Authenticode verification'
+          }
           "$hash  $assetName" | Set-Content -LiteralPath $checksumPath -Encoding ascii
 
           @(
@@ -327,6 +400,8 @@ jobs:
             "bundle=msi"
             "asset=$assetName"
             "sha256=$hash"
+            "authenticode_required=$env:REQUIRE_SIGNATURE"
+            "publisher_certificate_sha256=$env:PUBLISHER_SHA256"
           ) | Set-Content -LiteralPath $provenancePath -Encoding utf8
 
           "asset_name=$assetName" >> $env:GITHUB_OUTPUT
@@ -351,6 +426,8 @@ jobs:
           ASSET_NAME: ${{ steps.package.outputs.asset_name }}
           CHECKSUM_NAME: ${{ steps.package.outputs.checksum_name }}
           PROVENANCE_NAME: ${{ steps.package.outputs.provenance_name }}
+          REQUIRE_SIGNATURE: ${{ inputs.require-authenticode }}
+          VERIFIED_SHA256: ${{ steps.authenticode.outputs.sha256 }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -360,4 +437,13 @@ jobs:
             (Join-Path $env:ARTIFACT_DIR $env:PROVENANCE_NAME)
           )
 
+          if ($env:REQUIRE_SIGNATURE -eq 'true') {
+            $draft = gh release view $env:TAG_NAME --repo $env:GITHUB_REPOSITORY --json isDraft --jq '.isDraft'
+            if ($LASTEXITCODE -ne 0 -or $draft -ne 'true') { throw 'Strict release must remain draft before asset upload' }
+            $actual = (Get-FileHash -LiteralPath $files[0] -Algorithm SHA256).Hash.ToLowerInvariant()
+            if (-not $env:VERIFIED_SHA256 -or $actual -ne $env:VERIFIED_SHA256) { throw 'Verified MSI digest changed before upload' }
+          }
           gh release upload $env:TAG_NAME @files --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Release asset upload failed' }
+          # Strict mode intentionally leaves the release in draft. Publication
+          # requires an independent operator decision and all product gates.

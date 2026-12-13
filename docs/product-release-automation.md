@@ -220,3 +220,25 @@ The generated SHA-256 files let users or later installer tooling verify the ZIP 
 ## Current scope
 
 AppFactory currently provides deterministic Windows builders for .NET desktop products and Tauri MSI products. The release orchestration itself remains language-agnostic. Future builders can add Node/Electron, macOS notarization, MSIX/NSIS packaging and code signing without changing the product-side release contract.
+
+
+### Optional trusted Authenticode release gate
+
+For products requiring Windows public-trust code signing, set
+`require-authenticode: true`, provide an independently approved publisher
+certificate DER SHA256 via `expected-signer-sha256`, and set `draft: true`
+on the root package in the Release Please manifest config. A protected
+target-branch push or manual invocation is required. The preflight rejects
+missing identity or draft configuration before semantic release creation.
+The release workflow verifies Windows Authenticode status Valid, a timestamp
+certificate, and the pinned signer on the actual built MSI before installer
+testing and packaging. It verifies the same file hash again before upload.
+Strict mode only attaches assets to a draft release; it never promotes it.
+Independent product acceptance and explicit release approval remain required.
+
+This is a verification gate, not a signing service. The consumer must arrange
+a trusted provider through its approved secure signing process (e.g. reviewed
+Tauri build integration). No certificates, keys or paid resources are created.
+A certificate renewal requires reviewed pin rotation. Legacy callers default
+to the existing behavior. Do not equate SHA256 alone or a self-signed
+development certificate with public-trust Authenticode.

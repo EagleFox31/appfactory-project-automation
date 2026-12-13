@@ -69,3 +69,22 @@ test('MSI version mapping keeps stable newer than beta for the same SemVer base'
   assert.equal(derive('0.1.0-beta'), '0.1.0.0');
   assert.equal(derive('0.1.0'), '0.1.0.65535');
 });
+
+test('opt-in Authenticode policy rejects missing identity before release and untrusted or changed MSI before attachment', async () => {
+  const workflow = await readFile(tauriWorkflowPath, 'utf8');
+  assert.match(workflow, /require-authenticode:[\s\S]*?default: false/);
+  assert.match(workflow, /expected-signer-sha256:/);
+  assert.ok(workflow.includes('needs: signature-policy'));
+  assert.ok(workflow.includes('package.get("draft") is True'));
+  assert.ok(workflow.includes("needs.signature-policy.result == 'success'"));
+  assert.ok(workflow.includes("!inputs.require-authenticode && needs.signature-policy.result == 'skipped'"));
+  assert.ok(workflow.includes("$signature.Status -ne 'Valid'"));
+  assert.ok(workflow.includes('$signature.TimeStamperCertificate'));
+  assert.ok(workflow.includes('HashData($signature.SignerCertificate.RawData)'));
+  assert.ok(workflow.includes('$publisher -ne $env:EXPECTED_SIGNER.ToLowerInvariant()'));
+  assert.ok(workflow.includes('$hash -ne $env:VERIFIED_SHA256'));
+  assert.ok(workflow.includes("$draft -ne 'true'"));
+  assert.ok(workflow.includes('$actual -ne $env:VERIFIED_SHA256'));
+  assert.ok(workflow.indexOf('Verify trusted Authenticode signature') < workflow.indexOf('Package checksum and provenance'));
+  assert.doesNotMatch(workflow, /gh release edit[^\n]*--draft=false/);
+});
