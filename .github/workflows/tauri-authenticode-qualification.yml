@@ -1,0 +1,43 @@
+name: Tauri Authenticode qualification
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/release-tauri-desktop.yml"
+      - ".github/workflows/tauri-authenticode-qualification.yml"
+      - "scripts/release/test-tauri-authenticode-gate.py"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/release-tauri-desktop.yml"
+      - ".github/workflows/tauri-authenticode-qualification.yml"
+      - "scripts/release/test-tauri-authenticode-gate.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-msi:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install YAML reader
+        run: python -m pip install PyYAML==6.0.2
+      - name: Reject actual unsigned MSI using the production verification step
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Join-Path $env:RUNNER_TEMP 'smh-beta6-unsigned.msi'
+          Invoke-WebRequest -Uri 'https://github.com/Trigenys/sims-mod-health/releases/download/v0.1.0-beta.6/Sims-Mod-Health-v0.1.0-beta.6-windows-x64.msi' -OutFile $msi
+          $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '0eacbb955d7ecbc4e3e3e9ce35ec6ed04922a3e494a915de948e32fb9bca6f6f') { throw 'Fixture integrity failed' }
+          if ((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne 'NotSigned') { throw 'Fixture is not unsigned' }
+          python scripts/release/test-tauri-authenticode-gate.py $msi
+          if ($LASTEXITCODE -ne 0) { throw 'Negative-case qualification failed' }
