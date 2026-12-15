@@ -1,0 +1,13 @@
+# Line-ending policy: LF in the repository and in every working tree,
+# whatever the local core.autocrlf setting. Must stay the first rule.
+* text=auto eol=lf
+
+# Binary assets: never converted or diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
