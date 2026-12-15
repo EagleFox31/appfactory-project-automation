@@ -1,0 +1,3 @@
+# Tauri desktop qualification mode
+
+Existing npm consumers retain the default workflow. Set package-manager: pnpm and pnpm-version to use a frozen pnpm lock and existing Windows Rust cache convention. Set qualification-only: true and qualification-version: 0.1.0-alpha.1 to build the caller SHA, verify install/uninstall and upload the MSI/hash/provenance workflow artifact without Release Please, tag creation or release upload. A public consumer's workflow artifact can be downloadable; do not call it until distribution/qualification policy permits. Qualification is not production release approval. No arbitrary build arguments. Exact end-to-end pnpm smoke in a consumer remains required. Existing release mode remains opt-in at consumer and must be approved separately.

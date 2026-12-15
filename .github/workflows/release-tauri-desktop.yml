@@ -17,6 +17,26 @@ on:
         required: false
         type: string
         default: "24"
+      package-manager:
+        description: Explicit npm or pnpm selection; npm preserves legacy behavior.
+        required: false
+        type: string
+        default: npm
+      pnpm-version:
+        description: pnpm version used when package-manager is pnpm.
+        required: false
+        type: string
+        default: "12"
+      qualification-only:
+        description: Build and verify an MSI from the calling commit without creating a tag or GitHub Release.
+        required: false
+        type: boolean
+        default: false
+      qualification-version:
+        description: SemVer used for an unpublished qualification build.
+        required: false
+        type: string
+        default: "0.1.0-alpha.1"
       target-branch:
         description: Branch maintained by Release Please.
         required: false
@@ -62,6 +82,7 @@ permissions:
 
 jobs:
   release:
+    if: ${{ !inputs.qualification-only }}
     permissions:
       contents: write
       issues: write
@@ -79,7 +100,7 @@ jobs:
 
   build:
     needs: release
-    if: needs.release.outputs.release_created == 'true'
+    if: ${{ always() && ((inputs.qualification-only && needs.release.result == 'skipped') || (!inputs.qualification-only && needs.release.result == 'success' && needs.release.outputs.release_created == 'true')) }}
     runs-on: windows-latest
     permissions:
       contents: write
@@ -90,7 +111,8 @@ jobs:
       - name: Checkout exact release commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.release.outputs.release_sha }}
+          ref: ${{ inputs.qualification-only && github.sha || needs.release.outputs.release_sha }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Validate release inputs
@@ -98,7 +120,9 @@ jobs:
         env:
           PRODUCT_NAME: ${{ inputs.product-name }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
-          VERSION: ${{ needs.release.outputs.version }}
+          VERSION: ${{ inputs.qualification-only && inputs.qualification-version || needs.release.outputs.version }}
+          PACKAGE_MANAGER: ${{ inputs.package-manager }}
+          PNPM_VERSION: ${{ inputs.pnpm-version }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -116,6 +140,9 @@ jobs:
             throw "Release Please produced an unsupported semantic version: $env:VERSION"
           }
 
+          if ($env:PACKAGE_MANAGER -notin @('npm', 'pnpm')) { throw 'package-manager must be npm or pnpm' }
+          if ($env:PACKAGE_MANAGER -eq 'pnpm' -and $env:PNPM_VERSION -notmatch '^\d+(\.\d+){0,2}$') { throw 'pnpm-version must be numeric' }
+
           $workspace = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
           $workspacePrefix = $workspace.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
           $working = [System.IO.Path]::GetFullPath((Join-Path $workspace $env:WORKING_DIRECTORY))
@@ -132,8 +159,23 @@ jobs:
             throw 'working-directory must contain src-tauri/tauri.conf.json.'
           }
 
+      - name: Setup pnpm
+        if: inputs.package-manager == 'pnpm'
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ inputs.pnpm-version }}
+          package_json_file: ${{ inputs.working-directory }}/package.json
+
+      - name: Setup Node with pnpm cache
+        if: inputs.package-manager == 'pnpm'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: pnpm
+          cache-dependency-path: ${{ inputs.working-directory }}/pnpm-lock.yaml
+
       - name: Setup Node with npm cache
-        if: hashFiles(format('{0}/package-lock.json', inputs.working-directory)) != ''
+        if: inputs.package-manager == 'npm' && hashFiles(format('{0}/package-lock.json', inputs.working-directory)) != ''
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
@@ -141,12 +183,13 @@ jobs:
           cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
 
       - name: Setup Node without npm cache
-        if: hashFiles(format('{0}/package-lock.json', inputs.working-directory)) == ''
+        if: inputs.package-manager == 'npm' && hashFiles(format('{0}/package-lock.json', inputs.working-directory)) == ''
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
 
       - name: Cache Rust dependencies and Tauri build output
+        if: inputs.package-manager == 'npm'
         uses: actions/cache@v4
         with:
           path: |
@@ -158,13 +201,26 @@ jobs:
             ${{ runner.os }}-tauri-
             ${{ runner.os }}-cargo-
 
+      - name: Reuse pnpm consumer Rust CI cache
+        if: inputs.package-manager == 'pnpm'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working-directory }}/src-tauri -> target
+          shared-key: windows
+          save-if: false
+
+      - name: Install locked pnpm frontend dependencies
+        if: inputs.package-manager == 'pnpm'
+        working-directory: ${{ inputs.working-directory }}
+        run: pnpm install --frozen-lockfile
+
       - name: Install locked frontend dependencies
-        if: hashFiles(format('{0}/package-lock.json', inputs.working-directory)) != ''
+        if: inputs.package-manager == 'npm' && hashFiles(format('{0}/package-lock.json', inputs.working-directory)) != ''
         working-directory: ${{ inputs.working-directory }}
         run: npm ci --no-audit --no-fund
 
       - name: Install frontend dependencies without lockfile
-        if: hashFiles(format('{0}/package-lock.json', inputs.working-directory)) == ''
+        if: inputs.package-manager == 'npm' && hashFiles(format('{0}/package-lock.json', inputs.working-directory)) == ''
         working-directory: ${{ inputs.working-directory }}
         run: |
           echo "::warning::No package-lock.json found. Falling back to npm install; commit a lockfile for reproducible releases."
@@ -173,8 +229,9 @@ jobs:
       - name: Build versioned Windows MSI
         shell: pwsh
         env:
+          PACKAGE_MANAGER: ${{ inputs.package-manager }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
-          VERSION: ${{ needs.release.outputs.version }}
+          VERSION: ${{ inputs.qualification-only && inputs.qualification-version || needs.release.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -232,7 +289,11 @@ jobs:
 
           Push-Location $working
           try {
-            & npx --no-install tauri build --bundles msi --config $versionConfig
+            if ($env:PACKAGE_MANAGER -eq 'pnpm') {
+              & pnpm exec tauri build --bundles msi --config $versionConfig
+            } else {
+              & npx --no-install tauri build --bundles msi --config $versionConfig
+            }
             if ($LASTEXITCODE -ne 0) {
               throw "Tauri build failed with exit code $LASTEXITCODE."
             }
@@ -288,9 +349,9 @@ jobs:
         shell: pwsh
         env:
           PRODUCT_NAME: ${{ inputs.product-name }}
-          VERSION: ${{ needs.release.outputs.version }}
-          TAG_NAME: ${{ needs.release.outputs.tag_name }}
-          RELEASE_SHA: ${{ needs.release.outputs.release_sha }}
+          VERSION: ${{ inputs.qualification-only && inputs.qualification-version || needs.release.outputs.version }}
+          TAG_NAME: ${{ inputs.qualification-only && 'unpublished' || needs.release.outputs.tag_name }}
+          RELEASE_SHA: ${{ inputs.qualification-only && github.sha || needs.release.outputs.release_sha }}
           MSI_PATH: ${{ steps.installer.outputs.path }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -337,16 +398,17 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.product-name }}-${{ needs.release.outputs.version }}-windows-x64
+          name: ${{ inputs.product-name }}-${{ inputs.qualification-only && inputs.qualification-version || needs.release.outputs.version }}-windows-x64
           path: ${{ steps.package.outputs.artifact_dir }}/*
           if-no-files-found: error
           retention-days: 14
 
       - name: Attach validated assets to GitHub Release
+        if: ${{ !inputs.qualification-only }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.release_token || github.token }}
-          TAG_NAME: ${{ needs.release.outputs.tag_name }}
+          TAG_NAME: ${{ inputs.qualification-only && 'unpublished' || needs.release.outputs.tag_name }}
           ARTIFACT_DIR: ${{ steps.package.outputs.artifact_dir }}
           ASSET_NAME: ${{ steps.package.outputs.asset_name }}
           CHECKSUM_NAME: ${{ steps.package.outputs.checksum_name }}
