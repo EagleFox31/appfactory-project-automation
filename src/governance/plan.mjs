@@ -5,7 +5,11 @@ import {
   rulesetsEquivalent
 } from './ruleset.mjs';
 import { buildBrownfieldAdoptionReport } from './adoption.mjs';
-import { discoverRepositoryGovernanceState } from './discovery.mjs';
+import {
+  discoverGitattributesState,
+  discoverRepositoryGovernanceState
+} from './discovery.mjs';
+import { DEFAULT_LINE_ENDING_MODE, evaluateLineEndingPolicy } from './line-endings.mjs';
 
 const VIEW_FIELDS = Object.freeze([
   ['enforcement', 'Enforcement'],
@@ -114,6 +118,19 @@ function changesBetween(current, desired, action) {
   return changes;
 }
 
+// Advisory, read-only finding: the .gitattributes file is never part of the
+// desired state, so it never contributes to `changes` or to apply.
+async function planLineEndingPolicy({ repositoryFullName, policy, discovery, client }) {
+  const mode = policy.lineEndings?.mode ?? DEFAULT_LINE_ENDING_MODE;
+  if (mode === 'off') return evaluateLineEndingPolicy({ mode });
+  const observation = await discoverGitattributesState({
+    repositoryFullName,
+    defaultBranch: discovery.defaultBranch,
+    client
+  });
+  return evaluateLineEndingPolicy({ mode, observation });
+}
+
 export async function planRepositoryRuleset({
   repositoryFullName,
   policy,
@@ -130,6 +147,7 @@ export async function planRepositoryRuleset({
       rulesetId: null,
       unrelatedRulesetCount: 0,
       adoption: null,
+      lineEndings: null,
       desired: null,
       changes: []
     };
@@ -149,6 +167,12 @@ export async function planRepositoryRuleset({
     discovery,
     managedRuleset: managed
   });
+  const lineEndings = await planLineEndingPolicy({
+    repositoryFullName,
+    policy,
+    discovery,
+    client
+  });
 
   if (!managed) {
     return {
@@ -160,6 +184,7 @@ export async function planRepositoryRuleset({
       rulesetId: null,
       unrelatedRulesetCount,
       adoption,
+      lineEndings,
       desired,
       changes: changesBetween(null, desired, 'create')
     };
@@ -176,6 +201,7 @@ export async function planRepositoryRuleset({
       rulesetId: managed.id,
       unrelatedRulesetCount,
       adoption,
+      lineEndings,
       desired,
       changes: []
     };
@@ -190,6 +216,7 @@ export async function planRepositoryRuleset({
     rulesetId: managed.id,
     unrelatedRulesetCount,
     adoption,
+    lineEndings,
     desired,
     changes: changesBetween(current, desired, 'update')
   };
@@ -200,6 +227,14 @@ function displayValue(value) {
   if (typeof value === 'boolean') return value ? 'enabled' : 'disabled';
   if (value === null || value === undefined || value === '') return '(none)';
   return String(value);
+}
+
+const FINDING_MARKERS = Object.freeze({ warning: '!', notice: '?', info: 'i' });
+
+function formatLineEndingFinding(finding) {
+  if (!finding || finding.status === 'disabled' || !finding.message) return null;
+  const marker = FINDING_MARKERS[finding.level] ?? 'i';
+  return `${marker} Line endings (advisory, not managed): ${finding.message}`;
 }
 
 export function formatRepositoryGovernancePlan(plan) {
@@ -222,6 +257,8 @@ export function formatRepositoryGovernancePlan(plan) {
   for (const ruleset of plan.adoption.unrelatedRulesets) {
     lines.push(`i Preserved ruleset: "${ruleset.name}" (${ruleset.enforcement})`);
   }
+  const lineEndingLine = formatLineEndingFinding(plan.lineEndings);
+  if (lineEndingLine) lines.push(lineEndingLine);
 
   if (plan.action === 'no-op') {
     lines.push('= No changes; the managed ruleset already matches the desired policy.');

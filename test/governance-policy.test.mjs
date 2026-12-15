@@ -44,7 +44,8 @@ test('solo preset produces a deterministic default-branch policy', () => {
       requireLastPushApproval: false,
       requiredReviewThreadResolution: true
     },
-    requiredStatusChecks: []
+    requiredStatusChecks: [],
+    lineEndings: { mode: 'advisory' }
   });
 });
 

@@ -9,6 +9,7 @@ const GOVERNANCE_KEYS = new Set([
   'preventForcePush',
   'pullRequest',
   'requiredStatusChecks',
+  'lineEndings',
   'policyVersion',
   'enforcement',
   'target'
@@ -23,6 +24,9 @@ const PULL_REQUEST_KEYS = new Set([
   'requiredReviewThreadResolution'
 ]);
 
+const LINE_ENDINGS_KEYS = new Set(['mode']);
+const LINE_ENDING_MODES = new Set(['advisory', 'off']);
+
 const SOLO_PRESET = Object.freeze({
   rulesetName: 'AppFactory default branch governance',
   preventDeletion: true,
@@ -35,7 +39,8 @@ const SOLO_PRESET = Object.freeze({
     requireLastPushApproval: false,
     requiredReviewThreadResolution: true
   }),
-  requiredStatusChecks: Object.freeze([])
+  requiredStatusChecks: Object.freeze([]),
+  lineEndings: Object.freeze({ mode: 'advisory' })
 });
 
 function isPlainObject(value) {
@@ -149,6 +154,22 @@ function normalizePullRequest(value, preset) {
   };
 }
 
+function normalizeLineEndings(value, preset) {
+  if (value !== undefined && !isPlainObject(value)) {
+    throw new Error('repository.governance.lineEndings must be an object.');
+  }
+
+  const override = value ?? {};
+  rejectUnknownKeys(override, LINE_ENDINGS_KEYS, 'repository.governance.lineEndings');
+  const mode = override.mode ?? preset.mode;
+  if (typeof mode !== 'string' || !LINE_ENDING_MODES.has(mode)) {
+    throw new Error(
+      'repository.governance.lineEndings.mode must be "advisory" or "off".'
+    );
+  }
+  return { mode };
+}
+
 function presetFor(name) {
   if (name === 'solo') return SOLO_PRESET;
   throw new Error(`Unknown repository governance preset: "${name}". Supported presets: solo.`);
@@ -217,6 +238,7 @@ export function normalizeGovernanceConfig(input) {
     input.requiredStatusChecks,
     preset.requiredStatusChecks
   );
+  const lineEndings = normalizeLineEndings(input.lineEndings, preset.lineEndings);
 
   if (!enabled) return { enabled: false };
 
@@ -234,6 +256,7 @@ export function normalizeGovernanceConfig(input) {
     preventDeletion,
     preventForcePush,
     pullRequest,
-    requiredStatusChecks
+    requiredStatusChecks,
+    lineEndings
   };
 }
