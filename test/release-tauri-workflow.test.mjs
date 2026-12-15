@@ -10,7 +10,7 @@ test('Tauri release workflow preserves release integrity boundaries', async () =
 
   assert.match(workflow, /workflow_call:/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/reusable-release\.yml/);
-  assert.match(workflow, /ref: \$\{\{ needs\.release\.outputs\.release_sha \}\}/);
+  assert.ok(workflow.includes('ref: ${{ inputs.qualification-only && github.sha || needs.release.outputs.release_sha }}'));
   assert.match(workflow, /npx --no-install tauri build --bundles msi/);
   assert.ok(workflow.includes('wix = @{'));
   assert.ok(workflow.includes('version = $wixVersion'));
@@ -68,4 +68,17 @@ test('MSI version mapping keeps stable newer than beta for the same SemVer base'
   assert.equal(derive('0.1.0-beta.2'), '0.1.0.2');
   assert.equal(derive('0.1.0-beta'), '0.1.0.0');
   assert.equal(derive('0.1.0'), '0.1.0.65535');
+});
+
+test('pnpm is opt-in and qualification never creates or attaches a release', async () => {
+  const workflow = await readFile(tauriWorkflowPath, 'utf8');
+  assert.match(workflow, /package-manager:[\s\S]*?default: npm/);
+  assert.match(workflow, /qualification-only:[\s\S]*?default: false/);
+  assert.ok(workflow.includes("if: ${{ !inputs.qualification-only }}"));
+  assert.match(workflow, /release:\n    if: \$\{\{ !inputs\.qualification-only \}\}/);
+  assert.match(workflow, /Attach validated assets to GitHub Release\n        if: \$\{\{ !inputs\.qualification-only \}\}/);
+  assert.ok(workflow.includes('pnpm install --frozen-lockfile'));
+  assert.ok(workflow.includes('pnpm exec tauri build --bundles msi'));
+  assert.ok(workflow.includes('shared-key: windows'));
+  assert.ok(workflow.includes('save-if: false'));
 });
