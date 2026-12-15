@@ -57,6 +57,11 @@ on:
         required: false
         type: string
         default: .release-please-manifest.json
+      msi-version-scheme:
+        description: Opt-in ordered-beta mapping (patch*1000 + beta counter; stable slot 999). Legacy four-field mapping remains default.
+        required: false
+        type: string
+        default: legacy
     secrets:
       release_token:
         description: Optional token used instead of GITHUB_TOKEN so release PRs can trigger normal CI.
@@ -232,6 +237,7 @@ jobs:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           VERSION: ${{ inputs.qualification-only && inputs.qualification-version || needs.release.outputs.version }}
+          MSI_VERSION_SCHEME: ${{ inputs.msi-version-scheme }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -268,7 +274,26 @@ jobs:
             }
           }
 
-          $wixVersion = "$major.$minor.$patch.$revision"
+          if ($env:MSI_VERSION_SCHEME -eq 'ordered-beta') {
+            # MSI compares only the first three ProductVersion fields.
+            # Reserve 1..998 for beta counters and 999 for the stable release.
+            if ([string]::IsNullOrWhiteSpace($prerelease)) {
+              $slot = 999
+            } else {
+              if ($prerelease -notmatch '^beta\.([1-9][0-9]{0,2})$') {
+                throw 'ordered-beta requires a numeric beta counter in 1..998'
+              }
+              $slot = [int]$Matches[1]
+              if ($slot -gt 998) { throw 'Beta counter exceeds ordered-beta bounds' }
+            }
+            $encodedPatch = [long]$patch * 1000 + $slot
+            if ($encodedPatch -gt 65535) { throw 'Encoded MSI patch exceeds Windows version bounds' }
+            $wixVersion = "$major.$minor.$encodedPatch"
+          } elseif ($env:MSI_VERSION_SCHEME -eq 'legacy') {
+            $wixVersion = "$major.$minor.$patch.$revision"
+          } else {
+            throw 'Unsupported MSI version scheme'
+          }
           Write-Host "Tauri app version: $env:VERSION"
           Write-Host "WiX MSI version: $wixVersion"
 

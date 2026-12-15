@@ -82,3 +82,18 @@ test('pnpm is opt-in and qualification never creates or attaches a release', asy
   assert.ok(workflow.includes('shared-key: windows'));
   assert.ok(workflow.includes('save-if: false'));
 });
+
+test('ordered beta MSI version scheme uses the third field and reserves stable slot', async () => {
+  const workflow = await readFile(tauriWorkflowPath, 'utf8');
+  assert.ok(workflow.includes('msi-version-scheme:'));
+  assert.ok(workflow.includes('default: legacy'));
+  assert.ok(workflow.includes('$encodedPatch = [long]$patch * 1000 + $slot'));
+  assert.ok(workflow.includes('$slot = 999'));
+  assert.ok(workflow.includes('$slot -gt 998'));
+  assert.ok(workflow.includes('$encodedPatch -gt 65535'));
+  const encode = (patch, slot) => patch * 1000 + slot;
+  assert.equal(encode(0, 7), 7);
+  assert.ok(encode(0, 7) < encode(0, 8));
+  assert.ok(encode(0, 998) < encode(0, 999));
+  assert.ok(encode(0, 999) < encode(1, 1));
+});
